@@ -162,6 +162,9 @@ class OrganizerService:
         self.startup_timeout = float(os.getenv("ORGANIZER_STARTUP_TIMEOUT", "30"))
         self.context_size = int(os.getenv("ORGANIZER_CONTEXT_SIZE", "4096"))
 
+    def is_available(self) -> bool:
+        return self.server_binary.is_file() and os.access(self.server_binary, os.X_OK) and self.model_path.is_file()
+
     def organize(self, source_text: str) -> BrainDumpResponse:
         with self._inference_lock:
             process = self._start_server()

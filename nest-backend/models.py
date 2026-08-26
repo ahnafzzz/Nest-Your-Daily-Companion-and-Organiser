@@ -24,6 +24,7 @@ class ConversationMessage(SQLModel, table=True):
     conversation_id: str = Field(index=True, foreign_key="conversations.id")
     role: str
     content: str
+    client_request_id: Optional[str] = Field(default=None, index=True)
     timestamp: datetime = Field(default_factory=utc_now, index=True)
 
 
@@ -41,6 +42,8 @@ class EmotionRecord(SQLModel, table=True):
 class HealthResponse(BaseModel):
     status: str
     service: str
+    companion: str = "unknown"
+    organizer: str = "unknown"
 
 
 class HelloResponse(BaseModel):
@@ -50,6 +53,7 @@ class HelloResponse(BaseModel):
 class NestMessageRequest(BaseModel):
     conversation_id: str = PydanticField(min_length=1, max_length=128)
     message: str = PydanticField(min_length=1, max_length=8_000)
+    client_request_id: str | None = PydanticField(default=None, min_length=1, max_length=128)
 
     @field_validator("conversation_id", "message")
     @classmethod

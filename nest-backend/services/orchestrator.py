@@ -31,20 +31,37 @@ class NestOrchestrator:
         self.context_limit = context_limit
 
     def handle_message(self, session: Session, payload: NestMessageRequest) -> NestMessageResponse:
+        if payload.client_request_id:
+            existing = session.exec(
+                select(ConversationMessage)
+                .where(ConversationMessage.conversation_id == payload.conversation_id)
+                .where(ConversationMessage.client_request_id == payload.client_request_id)
+                .order_by(ConversationMessage.id)
+            ).all()
+            assistant = next((item for item in existing if item.role == "ASSISTANT"), None)
+            if assistant is not None:
+                return NestMessageResponse(
+                    conversation_id=payload.conversation_id,
+                    message=MessageResponse(role="ASSISTANT", content=assistant.content),
+                    emotion_signal=None,
+                )
         conversation = session.get(Conversation, payload.conversation_id)
         if conversation is None:
             conversation = Conversation(id=payload.conversation_id)
             session.add(conversation)
 
-        user_message = ConversationMessage(
-            conversation_id=payload.conversation_id,
-            role="USER",
-            content=payload.message,
-        )
-        session.add(user_message)
-        conversation.updated_at = utc_now()
-        session.commit()
-        session.refresh(user_message)
+        user_message = next((item for item in existing if item.role == "USER"), None) if payload.client_request_id else None
+        if user_message is None:
+            user_message = ConversationMessage(
+                conversation_id=payload.conversation_id,
+                role="USER",
+                content=payload.message,
+                client_request_id=payload.client_request_id,
+            )
+            session.add(user_message)
+            conversation.updated_at = utc_now()
+            session.commit()
+            session.refresh(user_message)
 
         try:
             signal = self.emotion.classify(payload.message)
@@ -71,6 +88,7 @@ class NestOrchestrator:
             conversation_id=payload.conversation_id,
             role="ASSISTANT",
             content=reply,
+            client_request_id=payload.client_request_id,
         )
         session.add(assistant_message)
         conversation.updated_at = utc_now()

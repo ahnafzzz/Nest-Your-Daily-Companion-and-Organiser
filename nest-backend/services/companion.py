@@ -29,6 +29,14 @@ class CompanionService:
         self.timeout = float(os.getenv("QWEN_TIMEOUT", "120"))
         self.enable_thinking = os.getenv("QWEN_ENABLE_THINKING", "false").lower() == "true"
 
+    def is_available(self) -> bool:
+        health_endpoint = self.endpoint.split("/v1/", 1)[0] + "/health"
+        try:
+            with request.urlopen(health_endpoint, timeout=0.75) as response:
+                return response.status == 200
+        except (error.URLError, TimeoutError, OSError):
+            return False
+
     def generate_reply(
         self,
         recent_messages: list[dict[str, str]],

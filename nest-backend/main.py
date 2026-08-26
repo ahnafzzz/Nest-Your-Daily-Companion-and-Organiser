@@ -37,7 +37,17 @@ def create_app(
 
     @application.get("/api/v1/health", response_model=HealthResponse)
     async def get_health():
-        return HealthResponse(status="ok", service="Nest Backend")
+        companion_check = getattr(application.state.companion_service, "is_available", lambda: False)
+        organizer_check = getattr(application.state.organizer_service, "is_available", lambda: False)
+        # A readiness probe is bounded to 750 ms and avoids starting either model.
+        companion_ready = companion_check()
+        organizer_ready = organizer_check()
+        return HealthResponse(
+            status="ok",
+            service="Nest Backend",
+            companion="available" if companion_ready else "unavailable",
+            organizer="available" if organizer_ready else "unavailable",
+        )
 
     @application.get("/api/v1/hello", response_model=HelloResponse)
     async def get_hello():

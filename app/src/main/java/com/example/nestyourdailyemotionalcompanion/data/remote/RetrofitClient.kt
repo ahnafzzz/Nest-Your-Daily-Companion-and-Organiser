@@ -28,7 +28,8 @@ object RetrofitClient {
 
     val nestApi: NestApi by lazy {
         Retrofit.Builder()
-            .baseUrl(NestApi.BASE_URL_EMULATOR)
+            // Requests use validated absolute URLs so DataStore changes apply immediately.
+            .baseUrl(BackendUrlValidator.EMULATOR_DEFAULT)
             .addConverterFactory(MoshiConverterFactory.create(moshi))
             .client(client)
             .build()

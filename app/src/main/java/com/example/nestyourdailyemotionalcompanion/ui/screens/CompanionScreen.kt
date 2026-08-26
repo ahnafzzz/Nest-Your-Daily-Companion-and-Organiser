@@ -129,6 +129,7 @@ fun CompanionScreen(
                     TextCompanionContent(
                         state = state,
                         onSend = viewModel::sendTextMessage,
+                        onRetry = viewModel::retryLastTextMessage,
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     )
                 } else {
@@ -205,6 +206,7 @@ fun CompanionScreen(
 private fun TextCompanionContent(
     state: CompanionState,
     onSend: (String) -> Unit,
+    onRetry: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var input by rememberSaveable { mutableStateOf("") }
@@ -236,8 +238,9 @@ private fun TextCompanionContent(
                 }
             }
             if (state.isThinking) {
-                item { CircularProgressIndicator(modifier = Modifier.size(24.dp)) }
+                item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { CircularProgressIndicator(modifier = Modifier.size(24.dp)); Text("Starting or thinking…") } }
             }
+            if (state.canRetry && !state.isThinking) item { Button(onClick = onRetry) { Text("Retry last message") } }
         }
 
         Row(

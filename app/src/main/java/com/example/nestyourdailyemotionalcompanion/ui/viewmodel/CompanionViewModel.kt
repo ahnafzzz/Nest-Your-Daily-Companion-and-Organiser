@@ -32,6 +32,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import com.example.nestyourdailyemotionalcompanion.domain.repository.*
 
 data class CompanionState(
     val isListening: Boolean = false,
@@ -45,7 +46,8 @@ data class CompanionState(
     val rmsAmplitude: Float = 0f,
     val analysisResult: EmotionRecord? = null,
     val analysisSummary: String? = null,
-    val textMessages: List<ConversationMessage> = emptyList()
+    val textMessages: List<ConversationMessage> = emptyList(),
+    val canRetry: Boolean = false
 )
 
 class CompanionViewModel(
@@ -66,6 +68,7 @@ class CompanionViewModel(
     private val textSendInProgress = AtomicBoolean(false)
     private var turnCompleteSignal: CompletableDeferred<Unit>? = null
     private var firstUserUtterance: String? = null
+    private val textRetry = TextSendRetry()
 
     private val recordingFile = File(
         application.filesDir,
@@ -151,9 +154,10 @@ class CompanionViewModel(
         if (conversationType != ConversationType.TEXT || text.isBlank() || _uiState.value.isFinalizing) return
         if (!textSendInProgress.compareAndSet(false, true)) return
         val clean = text.trim()
+        val attempt = textRetry.begin(clean)
         viewModelScope.launch {
             try {
-                _uiState.value = _uiState.value.copy(isThinking = true, error = null)
+                _uiState.value = _uiState.value.copy(isThinking = true, error = null, canRetry = false)
                 persistMessage(ConversationRole.USER, clean)
                 _uiState.value = _uiState.value.copy(
                     textMessages = _uiState.value.textMessages + ConversationMessage(
@@ -164,37 +168,62 @@ class CompanionViewModel(
                     )
                 )
 
-                val response = nestRepository.sendMessage(conversationId, clean).getOrThrow()
-                check(response.conversationId == conversationId) {
-                    "Backend returned a different conversation ID"
-                }
-                val reply = response.message.content.trim()
-                check(reply.isNotEmpty()) { "Backend returned an empty assistant message" }
-                persistMessage(ConversationRole.ASSISTANT, reply)
-                _uiState.value = _uiState.value.copy(
-                    lastAiText = reply,
-                    textMessages = _uiState.value.textMessages + ConversationMessage(
-                        userId = authRepository.currentUserUid.orEmpty(),
-                        conversationId = conversationId,
-                        role = ConversationRole.ASSISTANT,
-                        content = reply
-                    )
-                )
+                performTextRequest(attempt.payload)
             } catch (error: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    error = when {
-                        error is retrofit2.HttpException && error.code() == 503 ->
-                            "Nest's local model is not available. Your message was saved."
-                        error is IOException ->
-                            "Cannot reach the local Nest backend. Your message was saved."
-                        else -> "Nest could not reply right now. Your message was saved."
-                    }
-                )
+                showTextFailure(error)
             } finally {
                 textSendInProgress.set(false)
                 _uiState.value = _uiState.value.copy(isThinking = false)
             }
         }
+    }
+
+    fun retryLastTextMessage() {
+        val attempt = textRetry.retry() ?: return
+        if (!textSendInProgress.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                _uiState.value = _uiState.value.copy(isThinking = true, error = null, canRetry = false)
+                // The local USER row is intentionally not inserted again. The stable request ID
+                // also makes backend replay safe after an ambiguous timeout or lost response.
+                performTextRequest(attempt.payload)
+            } catch (error: Exception) {
+                showTextFailure(error)
+            } finally {
+                textSendInProgress.set(false)
+                _uiState.value = _uiState.value.copy(isThinking = false)
+            }
+        }
+    }
+
+    private suspend fun performTextRequest(pending: PendingTextSend) {
+        val response = nestRepository.sendMessage(conversationId, pending.text, pending.requestId).getOrThrow()
+        val reply = response.message.content.trim()
+        persistMessage(ConversationRole.ASSISTANT, reply)
+        textRetry.complete()
+        _uiState.value = _uiState.value.copy(
+            lastAiText = reply,
+            canRetry = false,
+            textMessages = _uiState.value.textMessages + ConversationMessage(
+                userId = authRepository.currentUserUid.orEmpty(), conversationId = conversationId,
+                role = ConversationRole.ASSISTANT, content = reply
+            )
+        )
+    }
+
+    private fun showTextFailure(error: Exception) {
+        _uiState.value = _uiState.value.copy(
+            canRetry = true,
+            error = when (error) {
+                is ModelUnavailableException -> "FastAPI is available, but the Companion model is not ready. Your message was saved."
+                is BackendTimeoutException -> "Nest timed out while starting or replying. Your message was saved; retry is safe."
+                is BackendUnavailableException, is IOException -> "Cannot reach FastAPI. Check the backend URL and server. Your message was saved."
+                is MalformedBackendResponseException -> "FastAPI returned an unreadable response. Your message was saved."
+                is ConversationMismatchException -> "FastAPI returned the wrong conversation. Your message was saved."
+                is EmptyAssistantResponseException -> "Nest returned an empty response. Your message was saved."
+                else -> "Nest could not reply right now. Your message was saved."
+            }
+        )
     }
 
     fun finalizeConversation(onComplete: () -> Unit) {

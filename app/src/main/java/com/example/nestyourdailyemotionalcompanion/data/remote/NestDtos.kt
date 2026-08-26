@@ -6,7 +6,9 @@ import com.squareup.moshi.JsonClass
 @JsonClass(generateAdapter = true)
 data class HealthResponse(
     @Json(name = "status") val status: String,
-    @Json(name = "service") val service: String
+    @Json(name = "service") val service: String,
+    @Json(name = "companion") val companion: String = "unknown",
+    @Json(name = "organizer") val organizer: String = "unknown"
 )
 
 @JsonClass(generateAdapter = true)
@@ -17,7 +19,8 @@ data class HelloResponse(
 @JsonClass(generateAdapter = true)
 data class NestMessageRequest(
     @Json(name = "conversation_id") val conversationId: String,
-    @Json(name = "message") val message: String
+    @Json(name = "message") val message: String,
+    @Json(name = "client_request_id") val clientRequestId: String
 )
 
 @JsonClass(generateAdapter = true)

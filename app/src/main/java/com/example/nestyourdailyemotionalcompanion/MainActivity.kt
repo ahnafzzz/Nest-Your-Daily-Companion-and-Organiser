@@ -16,6 +16,7 @@ import com.example.nestyourdailyemotionalcompanion.data.local.NestDatabase
 import com.example.nestyourdailyemotionalcompanion.data.repository.AuthRepositoryImpl
 import com.example.nestyourdailyemotionalcompanion.data.repository.WellnessRepositoryImpl
 import com.example.nestyourdailyemotionalcompanion.data.repository.NestRepositoryImpl
+import com.example.nestyourdailyemotionalcompanion.data.repository.UserPreferencesRepository
 import com.example.nestyourdailyemotionalcompanion.data.remote.RetrofitClient
 import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationType
 import com.example.nestyourdailyemotionalcompanion.ui.navigation.Destination
@@ -39,7 +40,8 @@ class MainActivity : ComponentActivity() {
         val database = NestDatabase.getDatabase(applicationContext)
         val repository = WellnessRepositoryImpl(database.wellnessDao())
         val authRepository = AuthRepositoryImpl()
-        val nestRepository = NestRepositoryImpl(RetrofitClient.nestApi)
+        val preferencesRepository = UserPreferencesRepository(applicationContext)
+        val nestRepository = NestRepositoryImpl(RetrofitClient.nestApi, preferencesRepository)
         
         val surveyViewModel = SurveyViewModel(repository, authRepository)
         val dashboardViewModel = DashboardViewModel(repository, authRepository)
@@ -51,6 +53,9 @@ class MainActivity : ComponentActivity() {
             NestYourDailyEmotionalCompanionTheme {
                 val organizerViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
                     OrganizerViewModel(repository, authRepository)
+                }
+                val runtimeConfigViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
+                    RuntimeConfigViewModel(nestRepository)
                 }
                 val notificationPermissionState = rememberPermissionState(Manifest.permission.POST_NOTIFICATIONS)
                 LaunchedEffect(Unit) {
@@ -118,6 +123,7 @@ class MainActivity : ComponentActivity() {
                                 onTextChat = { backStack.add(Destination.TextCompanion) },
                                 onBrainDump = { backStack.add(Destination.BrainDump) },
                                 organizerViewModel = organizerViewModel,
+                                runtimeConfigViewModel = runtimeConfigViewModel,
                                 onToday = { backStack.add(Destination.Today) },
                                 onTasks = { backStack.add(Destination.Tasks) },
                                 onEvents = { backStack.add(Destination.Events) },

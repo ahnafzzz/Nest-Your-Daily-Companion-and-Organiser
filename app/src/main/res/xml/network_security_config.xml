@@ -1,8 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="true">10.0.2.2</domain>
-        <!-- Add other local LAN IPs if needed for physical device testing -->
-    </domain-config>
-    <base-config cleartextTrafficPermitted="false" />
+    <!-- Android cannot express a dynamic private-LAN CIDR here. Cleartext is enabled for the
+         local-development MVP, while BackendUrlValidator restricts HTTP destinations to
+         emulator, loopback, and RFC1918/link-local IPv4 addresses. Use HTTPS outside a trusted LAN. -->
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

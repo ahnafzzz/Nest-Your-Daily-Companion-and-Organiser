@@ -18,6 +18,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nestyourdailyemotionalcompanion.ui.viewmodel.DashboardViewModel
 import com.example.nestyourdailyemotionalcompanion.ui.viewmodel.OrganizerViewModel
+import com.example.nestyourdailyemotionalcompanion.ui.viewmodel.RuntimeConfigViewModel
+import com.example.nestyourdailyemotionalcompanion.domain.repository.Availability
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -28,6 +30,7 @@ fun DashboardScreen(
     onTextChat: () -> Unit,
     onBrainDump: () -> Unit,
     organizerViewModel: OrganizerViewModel,
+    runtimeConfigViewModel: RuntimeConfigViewModel,
     onToday: () -> Unit,
     onTasks: () -> Unit,
     onEvents: () -> Unit,
@@ -36,6 +39,9 @@ fun DashboardScreen(
 ) {
     val records by viewModel.emotionRecords.collectAsStateWithLifecycle()
     val organizer by organizerViewModel.uiState.collectAsStateWithLifecycle()
+    val backendUrl by runtimeConfigViewModel.backendUrl.collectAsStateWithLifecycle()
+    val health by runtimeConfigViewModel.health.collectAsStateWithLifecycle()
+    var showBackendSettings by remember { mutableStateOf(false) }
     val context = LocalContext.current
     
     var exportData by remember { mutableStateOf("") }
@@ -114,6 +120,17 @@ fun DashboardScreen(
                 Column(Modifier.padding(16.dp)) {
                     Text("Today", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     Text("${organizer.today.dueTodayTasks.size} due · ${organizer.today.overdueTasks.size} overdue · ${organizer.today.todayEvents.size} events")
+                }
+            }
+
+            Card(onClick = { showBackendSettings = true }, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Local AI runtime", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Backend: ${health.backend.label()}")
+                    if (health.backend == Availability.AVAILABLE) {
+                        Text("Companion: ${health.companion.label()} · Organizer: ${health.organizer.label()}")
+                    }
+                    Text(backendUrl, style = MaterialTheme.typography.bodySmall)
                 }
             }
 
@@ -212,4 +229,37 @@ fun DashboardScreen(
             Spacer(modifier = Modifier.height(32.dp))
         }
     }
+    if (showBackendSettings) BackendSettingsDialog(
+        initialUrl = backendUrl,
+        healthText = "Backend ${health.backend.label()}, Companion ${health.companion.label()}, Organizer ${health.organizer.label()}",
+        onRefresh = runtimeConfigViewModel::refreshHealth,
+        onSave = runtimeConfigViewModel::saveUrl,
+        onDismiss = { showBackendSettings = false }
+    )
+}
+
+private fun Availability.label() = name.lowercase().replaceFirstChar { it.uppercase() }
+
+@Composable
+private fun BackendSettingsDialog(
+    initialUrl: String,
+    healthText: String,
+    onRefresh: () -> Unit,
+    onSave: (String, (String?) -> Unit) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var value by remember(initialUrl) { mutableStateOf(initialUrl) }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Backend connection") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(healthText)
+            OutlinedTextField(value, { value = it }, label = { Text("Backend URL") }, singleLine = true)
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            TextButton(onClick = onRefresh) { Text("Check now") }
+        } },
+        confirmButton = { Button(onClick = { onSave(value) { issue -> error = issue; if (issue == null) onDismiss() } }) { Text("Save") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }

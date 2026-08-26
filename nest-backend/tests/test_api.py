@@ -38,6 +38,18 @@ class FailingCompanion:
         raise CompanionUnavailable("The local Nest companion model is unavailable")
 
 
+class FailOnceCompanion(MockCompanion):
+    def __init__(self):
+        super().__init__()
+        self.failed = False
+
+    def generate_reply(self, recent_messages, emotion_summary):
+        if not self.failed:
+            self.failed = True
+            raise CompanionUnavailable("cold model")
+        return super().generate_reply(recent_messages, emotion_summary)
+
+
 class MockEmotion:
     def classify(self, text):
         return EmotionSignal("nervousness", {"nervousness": 0.81, "fear": 0.72})
@@ -134,6 +146,8 @@ async def test_health_succeeds_without_models():
         response = await client.get("/api/v1/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
+    assert response.json()["companion"] == "unavailable"
+    assert response.json()["organizer"] == "unavailable"
 
 
 @pytest.mark.anyio
@@ -216,6 +230,30 @@ async def test_conversation_history_and_emotion_are_stored_in_order():
     second_context = companion.contexts[1][0]
     assert second_context[0]["content"] == "I present Friday."
     assert second_context[-1]["content"] == "I'm not prepared."
+
+
+@pytest.mark.anyio
+async def test_retry_after_model_failure_does_not_duplicate_user_context():
+    companion = FailOnceCompanion()
+    app, engine = make_client(companion=companion)
+    body = {
+        "conversation_id": "retry-conversation",
+        "message": "Hello Nest",
+        "client_request_id": "stable-request-id",
+    }
+    async with client_for(app) as client:
+        first = await client.post("/api/v1/nest/message", json=body)
+        second = await client.post("/api/v1/nest/message", json=body)
+        third = await client.post("/api/v1/nest/message", json=body)
+    assert first.status_code == 503
+    assert second.status_code == 200
+    assert third.status_code == 200
+    with Session(engine) as session:
+        messages = session.exec(select(ConversationMessage)).all()
+    assert [(item.role, item.content) for item in messages] == [
+        ("USER", "Hello Nest"),
+        ("ASSISTANT", companion.reply),
+    ]
 
 
 @pytest.mark.anyio

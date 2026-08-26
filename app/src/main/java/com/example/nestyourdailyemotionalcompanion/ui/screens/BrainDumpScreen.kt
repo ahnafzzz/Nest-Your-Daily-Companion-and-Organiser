@@ -80,7 +80,7 @@ fun BrainDumpScreen(viewModel: BrainDumpViewModel, onBack: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         CircularProgressIndicator(modifier = Modifier.height(20.dp))
                         Spacer(Modifier.padding(4.dp))
-                        Text("Organizing...")
+                        Text("Starting Organizer or processing…")
                     }
                 } else {
                     Text("Organize")

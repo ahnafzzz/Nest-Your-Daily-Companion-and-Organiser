@@ -17,6 +17,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
+import com.example.nestyourdailyemotionalcompanion.domain.repository.BackendTimeoutException
+import com.example.nestyourdailyemotionalcompanion.domain.repository.BackendUnavailableException
+import com.example.nestyourdailyemotionalcompanion.domain.repository.InvalidModelOutputException
+import com.example.nestyourdailyemotionalcompanion.domain.repository.ModelUnavailableException
+import com.example.nestyourdailyemotionalcompanion.domain.repository.MalformedBackendResponseException
 
 data class BrainDumpState(
     val isLoading: Boolean = false,
@@ -32,6 +37,16 @@ data class MappedOrganizerItems(
     val memories: List<Memory>,
     val unresolved: List<String>
 )
+
+object BrainDumpErrorMapper {
+    fun message(error: Exception): String = when (error) {
+        is ModelUnavailableException -> "FastAPI is available, but the Organizer model is unavailable. Your text was not changed."
+        is InvalidModelOutputException, is MalformedBackendResponseException -> "Organizer returned invalid data, so nothing was saved."
+        is BackendTimeoutException -> "The Organizer timed out while starting or processing. Your text is still here."
+        is BackendUnavailableException, is IOException -> "Cannot reach FastAPI. Check the backend URL and server. Your text is still here."
+        else -> "Brain Dump could not be organized. Nothing was saved."
+    }
+}
 
 object BrainDumpMapper {
     fun map(response: BrainDumpResponse, userId: String): MappedOrganizerItems {
@@ -134,15 +149,7 @@ class BrainDumpViewModel(
                 )
             } catch (error: Exception) {
                 _uiState.value = BrainDumpState(
-                    error = when {
-                        error is HttpException && error.code() == 503 ->
-                            "The local Organizer model is unavailable. Your text was not changed."
-                        error is HttpException && error.code() == 502 ->
-                            "Organizer returned invalid data, so nothing was saved."
-                        error is IOException ->
-                            "Cannot reach the local Nest backend. Your text is still here."
-                        else -> "Brain Dump could not be organized. Nothing was saved."
-                    }
+                    error = BrainDumpErrorMapper.message(error)
                 )
             } finally {
                 requestInProgress.set(false)

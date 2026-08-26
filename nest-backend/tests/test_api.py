@@ -21,6 +21,7 @@ from models import (
 from services.companion import CompanionUnavailable
 from services.emotion import EmotionSignal
 from services.organizer import OrganizerInvalidOutput, OrganizerService, OrganizerUnavailable
+from services.speech import SttFailed, SttUnavailable, TtsUnavailable
 
 
 class MockCompanion:
@@ -106,7 +107,23 @@ class AmbiguousOrganizer:
         )
 
 
-def make_client(companion=None, emotion=None, organizer=None):
+class MockSpeech:
+    def transcribe(self, audio):
+        return "Hello Nest"
+
+    def synthesize(self, text):
+        return b"RIFF" + bytes(64)
+
+
+class FailingSpeech:
+    def transcribe(self, audio):
+        raise SttUnavailable("missing")
+
+    def synthesize(self, text):
+        raise TtsUnavailable("missing")
+
+
+def make_client(companion=None, emotion=None, organizer=None, speech=None):
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -117,6 +134,7 @@ def make_client(companion=None, emotion=None, organizer=None):
         companion or MockCompanion(),
         emotion or MockEmotion(),
         organizer or MockOrganizer(),
+        speech or MockSpeech(),
     )
 
     async def test_session():
@@ -315,6 +333,34 @@ async def test_unavailable_organizer_returns_structured_503():
         )
     assert response.status_code == 503
     assert response.json()["detail"]["code"] == "ORGANIZER_UNAVAILABLE"
+
+
+@pytest.mark.anyio
+async def test_voice_transcription_and_synthesis_are_structured():
+    app, _ = make_client()
+    async with client_for(app) as client:
+        transcript = await client.post(
+            "/api/v1/voice/transcribe", files={"audio": ("turn.wav", b"RIFF" + bytes(64), "audio/wav")}
+        )
+        speech = await client.post("/api/v1/voice/synthesize", json={"text": "Hello"})
+    assert transcript.status_code == 200
+    assert transcript.json() == {"transcript": "Hello Nest"}
+    assert speech.status_code == 200
+    assert speech.headers["content-type"] == "audio/wav"
+
+
+@pytest.mark.anyio
+async def test_stt_and_tts_unavailable_are_distinct():
+    app, _ = make_client(speech=FailingSpeech())
+    async with client_for(app) as client:
+        stt = await client.post(
+            "/api/v1/voice/transcribe", files={"audio": ("turn.wav", b"RIFF" + bytes(64), "audio/wav")}
+        )
+        tts = await client.post("/api/v1/voice/synthesize", json={"text": "Hello"})
+    assert stt.status_code == 503
+    assert stt.json()["detail"]["code"] == "STT_UNAVAILABLE"
+    assert tts.status_code == 503
+    assert tts.json()["detail"]["code"] == "TTS_UNAVAILABLE"
 
 
 def test_malformed_model_json_is_rejected_before_response_or_persistence():

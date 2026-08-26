@@ -7,6 +7,17 @@ Start the Companion runtime, then FastAPI:
 ./nest-backend/run-backend.sh
 ```
 
+Voice uses CPU-only whisper.cpp and Piper subprocesses managed by FastAPI. Provision them
+once before starting the backend:
+
+```bash
+./nest-backend/provision-speech.sh
+```
+
+No additional voice server or port is started. A voice turn uploads its temporary WAV only
+to FastAPI, which deletes its temporary inference copy after transcription. The persistent
+conversation recording remains in Android app-private storage.
+
 The Android emulator defaults to `http://10.0.2.2:8000/`. Open **Local AI runtime**
 on the Dashboard to check health or change the URL without reinstalling the app.
 

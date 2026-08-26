@@ -20,7 +20,9 @@ class AudioManager(
 
     private var audioRecord: AudioRecord? = null
     private var recordingFile: RandomAccessFile? = null
+    private var turnRecordingFile: RandomAccessFile? = null
     private var recordedBytes = 0L
+    private var turnRecordedBytes = 0L
     private val recordingFileLock = Any()
     
     @Volatile
@@ -29,7 +31,7 @@ class AudioManager(
     private val scope = CoroutineScope(Dispatchers.IO + Job())
 
     @SuppressLint("MissingPermission")
-    fun startRecording(outputFile: File? = null): Boolean {
+    fun startRecording(outputFile: File? = null, turnOutputFile: File? = null): Boolean {
         if (isRecording) return true
         if (BUFFER_SIZE_IN <= 0) return false
         
@@ -64,6 +66,17 @@ class AudioManager(
                 audioRecord = null
                 recordingFile = null
                 return false
+            }
+        }
+        if (turnOutputFile != null) {
+            try {
+                turnOutputFile.parentFile?.mkdirs()
+                turnRecordingFile = RandomAccessFile(turnOutputFile, "rw").apply {
+                    setLength(0); write(ByteArray(WAV_HEADER_SIZE))
+                }
+                turnRecordedBytes = 0L
+            } catch (e: Exception) {
+                audioRecord?.release(); audioRecord = null; closeTurnRecordingFile(); return false
             }
         }
 
@@ -117,6 +130,7 @@ class AudioManager(
             recordingJob?.cancel()
             recordingJob = null
             if (finalizeFile) closeRecordingFile()
+            closeTurnRecordingFile()
         }
     }
 
@@ -159,13 +173,41 @@ class AudioManager(
         appendPcmToRecording(pcm16Khz)
     }
 
+    /** Appends PCM data from a synthesized WAV into the persistent 16 kHz session archive. */
+    fun appendAssistantWav(wav: ByteArray) {
+        if (wav.size <= WAV_HEADER_SIZE || recordingFile == null) return
+        val sourceRate = (0..3).fold(0) { value, index -> value or ((wav[24 + index].toInt() and 0xff) shl (8 * index)) }
+        val source = wav.copyOfRange(WAV_HEADER_SIZE, wav.size)
+        if (sourceRate <= 0 || sourceRate == SAMPLE_RATE) {
+            appendPcmToRecording(source); return
+        }
+        val sourceSamples = source.size / 2
+        val targetSamples = sourceSamples * SAMPLE_RATE / sourceRate
+        val resampled = ByteArray(targetSamples * 2)
+        repeat(targetSamples) { target ->
+            val sourceOffset = (target * sourceRate / SAMPLE_RATE).coerceAtMost(sourceSamples - 1) * 2
+            resampled[target * 2] = source[sourceOffset]
+            resampled[target * 2 + 1] = source[sourceOffset + 1]
+        }
+        appendPcmToRecording(resampled)
+    }
+
     private fun appendPcmToRecording(pcm: ByteArray) = synchronized(recordingFileLock) {
         try {
             recordingFile?.write(pcm)
             if (recordingFile != null) recordedBytes += pcm.size
+            turnRecordingFile?.write(pcm)
+            if (turnRecordingFile != null) turnRecordedBytes += pcm.size
         } catch (_: Exception) {
             // Keep the live conversation running if local recording fails mid-session.
         }
+    }
+
+    private fun closeTurnRecordingFile() = synchronized(recordingFileLock) {
+        val file = turnRecordingFile ?: return@synchronized
+        turnRecordingFile = null
+        try { file.seek(0); file.write(createWavHeader(turnRecordedBytes, SAMPLE_RATE, 1, 16)) }
+        finally { try { file.close() } catch (_: Exception) {} }
     }
 
     private fun closeRecordingFile() = synchronized(recordingFileLock) {

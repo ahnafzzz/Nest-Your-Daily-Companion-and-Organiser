@@ -16,6 +16,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import retrofit2.HttpException
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MultipartBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import com.example.nestyourdailyemotionalcompanion.data.remote.SynthesisRequest
 
 object RuntimeHealthMapper {
     fun from(response: com.example.nestyourdailyemotionalcompanion.data.remote.HealthResponse) = RuntimeHealth(
@@ -66,6 +70,18 @@ class NestRepositoryImpl(
         runCatching { api.organizeBrainDump(url("api/v1/nest/brain-dump"), BrainDumpRequest(sourceText)) }
             .mapFailure("organizer")
 
+    override suspend fun transcribeVoice(wavFile: java.io.File): Result<String> = runCatching {
+        val body = wavFile.asRequestBody("audio/wav".toMediaType())
+        val part = MultipartBody.Part.createFormData("audio", wavFile.name, body)
+        api.transcribeVoice(url("api/v1/voice/transcribe"), part).transcript.trim()
+            .ifBlank { throw EmptyTranscriptException() }
+    }.voiceFailure(isStt = true)
+
+    override suspend fun synthesizeVoice(text: String): Result<ByteArray> = runCatching {
+        api.synthesizeVoice(url("api/v1/voice/synthesize"), SynthesisRequest(text)).bytes()
+            .also { if (it.size < 45) throw TtsFailedException() }
+    }.voiceFailure(isStt = false)
+
     private suspend fun url(path: String) = backendUrl.first().apiUrl(path)
 
     private fun <T> Result<T>.mapFailure(model: String): Result<T> = fold(
@@ -80,5 +96,16 @@ class NestRepositoryImpl(
                 else -> error
             })
         }
+    )
+
+    private fun <T> Result<T>.voiceFailure(isStt: Boolean): Result<T> = fold(
+        onSuccess = { Result.success(it) },
+        onFailure = { error -> Result.failure(when {
+            error is HttpException && error.code() == 503 -> if (isStt) SttUnavailableException() else TtsUnavailableException()
+            error is HttpException && error.code() == 502 -> if (isStt) SttFailedException() else TtsFailedException()
+            error is SocketTimeoutException -> BackendTimeoutException(error)
+            error is ConnectException || error is UnknownHostException -> BackendUnavailableException(error)
+            else -> error
+        }) }
     )
 }

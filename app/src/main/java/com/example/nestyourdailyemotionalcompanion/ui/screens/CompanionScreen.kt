@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.nestyourdailyemotionalcompanion.ui.viewmodel.CompanionViewModel
 import com.example.nestyourdailyemotionalcompanion.ui.viewmodel.CompanionState
+import com.example.nestyourdailyemotionalcompanion.ui.viewmodel.VoiceStage
 import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationRole
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
@@ -103,7 +104,9 @@ fun CompanionScreen(
                 Text(
                     text = when {
                         state.isFinalizing -> "Saving conversation..."
-                        state.isThinking -> if (isTextMode) "Nest is thinking..." else "Analyzing emotions..."
+                        !isTextMode && state.voiceStage == VoiceStage.TRANSCRIBING -> "Transcribing locally..."
+                        !isTextMode && state.voiceStage == VoiceStage.SENDING -> "Sending transcript..."
+                        state.isThinking -> "Nest is thinking..."
                         state.isSpeaking -> "Nest is speaking"
                         state.isListening -> "Listening to you..."
                         else -> if (isTextMode) "Ready to chat" else "Ready to listen"
@@ -158,15 +161,35 @@ fun CompanionScreen(
                         Spacer(modifier = Modifier.height(32.dp))
                     }
 
+                    if (state.lastUserText.isNotBlank()) {
+                        Text("You: ${state.lastUserText}", modifier = Modifier.fillMaxWidth(), color = Color.White)
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (state.lastAiText.isNotBlank()) {
+                        Text("Nest: ${state.lastAiText}", modifier = Modifier.fillMaxWidth(), color = Color.White)
+                        Spacer(Modifier.height(12.dp))
+                    }
+
+                    if (state.canRetry && state.voiceStage == VoiceStage.IDLE) {
+                        OutlinedButton(onClick = viewModel::retryLastVoiceMessage, modifier = Modifier.fillMaxWidth()) {
+                            Text("Retry recognized message")
+                        }
+                    }
+                    if (state.canReplaySpeech && state.voiceStage == VoiceStage.IDLE) {
+                        TextButton(onClick = viewModel::speakAgain) { Text("Speak again") }
+                    }
+
 
 
                 // Action Button
                     Button(
                     onClick = { 
                         if (permissionState.status.isGranted) {
-                            if (state.isListening) viewModel.stopListening() 
+                            if (state.isListening) viewModel.stopListening()
+                            else if (state.isSpeaking) viewModel.stopSpeaking()
                             else viewModel.startListening()
                         } else {
+                            viewModel.microphonePermissionDenied()
                             permissionState.launchPermissionRequest()
                         }
                     },
@@ -176,16 +199,17 @@ fun CompanionScreen(
                         .height(64.dp),
                     shape = MaterialTheme.shapes.extraLarge,
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
-                    enabled = !state.isFinalizing
+                    enabled = !state.isFinalizing && state.voiceStage in setOf(VoiceStage.IDLE, VoiceStage.RECORDING, VoiceStage.SPEAKING)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                         val icon = if (!permissionState.status.isGranted) Icons.Default.Mic 
-                                   else if (state.isListening) Icons.Default.Stop 
+                                   else if (state.isListening || state.isSpeaking) Icons.Default.Stop
                                    else Icons.Default.Mic
                         
                         val text = if (!permissionState.status.isGranted) "Grant Microphone Permission"
-                                   else if (state.isListening) "Stop Listening" 
-                                   else "Tell me how your day has been"
+                                   else if (state.isListening) "Stop and transcribe"
+                                   else if (state.isSpeaking) "Stop speaking"
+                                   else "Record a voice turn"
 
                         Icon(imageVector = icon, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
@@ -195,6 +219,12 @@ fun CompanionScreen(
                             fontWeight = FontWeight.Bold
                         )
                         }
+                    }
+                    if (state.voiceStage !in setOf(VoiceStage.IDLE, VoiceStage.SPEAKING)) {
+                        OutlinedButton(
+                            onClick = viewModel::cancelVoiceTurn,
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
+                        ) { Text("Cancel voice turn") }
                     }
                 }
             }

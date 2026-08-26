@@ -82,3 +82,9 @@ data class OrganizerMemoryDto(
     @Json(name = "content") val content: String,
     @Json(name = "category") val category: String?
 )
+
+@JsonClass(generateAdapter = true)
+data class TranscriptionResponse(@Json(name = "transcript") val transcript: String)
+
+@JsonClass(generateAdapter = true)
+data class SynthesisRequest(@Json(name = "text") val text: String)

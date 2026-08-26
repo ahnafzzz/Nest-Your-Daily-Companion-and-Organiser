@@ -92,6 +92,22 @@ class BrainDumpRequest(BaseModel):
         return cleaned
 
 
+class TranscriptionResponse(BaseModel):
+    transcript: str
+
+
+class SynthesisRequest(BaseModel):
+    text: str = PydanticField(min_length=1, max_length=8_000)
+
+    @field_validator("text")
+    @classmethod
+    def reject_blank_text(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("must not be blank")
+        return cleaned
+
+
 class OrganizerTaskResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

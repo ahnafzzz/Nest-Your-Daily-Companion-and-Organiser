@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import Response
 from sqlmodel import Session
 from starlette.concurrency import run_in_threadpool
 
@@ -12,11 +13,14 @@ from models import (
     HelloResponse,
     NestMessageRequest,
     NestMessageResponse,
+    SynthesisRequest,
+    TranscriptionResponse,
 )
 from services.companion import CompanionService, CompanionUnavailable
 from services.emotion import EmotionService
 from services.orchestrator import NestOrchestrator
 from services.organizer import OrganizerInvalidOutput, OrganizerService, OrganizerUnavailable
+from services.speech import SpeechService, SttFailed, SttUnavailable, TtsFailed, TtsUnavailable
 
 
 @asynccontextmanager
@@ -29,11 +33,13 @@ def create_app(
     companion_service: CompanionService | None = None,
     emotion_service: EmotionService | None = None,
     organizer_service: OrganizerService | None = None,
+    speech_service: SpeechService | None = None,
 ) -> FastAPI:
     application = FastAPI(title="Nest Backend", version="1.0.0", lifespan=lifespan)
     application.state.companion_service = companion_service or CompanionService()
     application.state.emotion_service = emotion_service or EmotionService()
     application.state.organizer_service = organizer_service or OrganizerService()
+    application.state.speech_service = speech_service or SpeechService()
 
     @application.get("/api/v1/health", response_model=HealthResponse)
     async def get_health():
@@ -52,6 +58,29 @@ def create_app(
     @application.get("/api/v1/hello", response_model=HelloResponse)
     async def get_hello():
         return HelloResponse(message="Hello from Nest 🪺")
+
+    @application.post("/api/v1/voice/transcribe", response_model=TranscriptionResponse)
+    async def transcribe_voice(audio: UploadFile = File(...)):
+        data = await audio.read(10 * 1024 * 1024 + 1)
+        if len(data) > 10 * 1024 * 1024:
+            raise HTTPException(status_code=413, detail={"code": "AUDIO_TOO_LARGE"})
+        try:
+            transcript = await run_in_threadpool(application.state.speech_service.transcribe, data)
+            return TranscriptionResponse(transcript=transcript)
+        except SttUnavailable as exc:
+            raise HTTPException(status_code=503, detail={"code": "STT_UNAVAILABLE", "message": str(exc)}) from exc
+        except SttFailed as exc:
+            raise HTTPException(status_code=502, detail={"code": "STT_FAILED", "message": str(exc)}) from exc
+
+    @application.post("/api/v1/voice/synthesize")
+    async def synthesize_voice(payload: SynthesisRequest):
+        try:
+            audio = await run_in_threadpool(application.state.speech_service.synthesize, payload.text)
+            return Response(content=audio, media_type="audio/wav")
+        except TtsUnavailable as exc:
+            raise HTTPException(status_code=503, detail={"code": "TTS_UNAVAILABLE", "message": str(exc)}) from exc
+        except TtsFailed as exc:
+            raise HTTPException(status_code=502, detail={"code": "TTS_FAILED", "message": str(exc)}) from exc
 
     @application.post("/api/v1/nest/message", response_model=NestMessageResponse)
     async def post_nest_message(

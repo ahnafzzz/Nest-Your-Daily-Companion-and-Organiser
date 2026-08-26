@@ -58,6 +58,9 @@ interface WellnessDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTask(task: Task)
 
+    @Update
+    suspend fun updateTask(task: Task)
+
     @Query("SELECT COUNT(*) FROM tasks WHERE userId = :userId AND title = :title AND description = :description AND (dueAt = :dueAt OR (dueAt IS NULL AND :dueAt IS NULL))")
     suspend fun countMatchingTasks(userId: String, title: String, description: String, dueAt: Long?): Int
 
@@ -71,6 +74,9 @@ interface WellnessDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertEvent(event: Event)
 
+    @Update
+    suspend fun updateEvent(event: Event)
+
     @Query("SELECT COUNT(*) FROM events WHERE userId = :userId AND title = :title AND startAt = :startAt AND (endAt = :endAt OR (endAt IS NULL AND :endAt IS NULL))")
     suspend fun countMatchingEvents(userId: String, title: String, startAt: Long, endAt: Long?): Int
 
@@ -83,6 +89,9 @@ interface WellnessDao {
     // Memories
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertMemory(memory: Memory)
+
+    @Update
+    suspend fun updateMemory(memory: Memory)
 
     @Query("SELECT COUNT(*) FROM memories WHERE userId = :userId AND content = :content AND category = :category")
     suspend fun countMatchingMemories(userId: String, content: String, category: String): Int

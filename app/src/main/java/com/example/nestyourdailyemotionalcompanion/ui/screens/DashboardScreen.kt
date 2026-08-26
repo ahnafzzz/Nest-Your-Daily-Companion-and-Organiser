@@ -17,6 +17,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.nestyourdailyemotionalcompanion.ui.viewmodel.DashboardViewModel
+import com.example.nestyourdailyemotionalcompanion.ui.viewmodel.OrganizerViewModel
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -26,9 +27,15 @@ fun DashboardScreen(
     onTalkToAI: () -> Unit,
     onTextChat: () -> Unit,
     onBrainDump: () -> Unit,
+    organizerViewModel: OrganizerViewModel,
+    onToday: () -> Unit,
+    onTasks: () -> Unit,
+    onEvents: () -> Unit,
+    onMemories: () -> Unit,
     onNavigateToConversations: () -> Unit
 ) {
     val records by viewModel.emotionRecords.collectAsStateWithLifecycle()
+    val organizer by organizerViewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
     
     var exportData by remember { mutableStateOf("") }
@@ -103,6 +110,13 @@ fun DashboardScreen(
                 color = MaterialTheme.colorScheme.secondary
             )
 
+            Card(onClick = onToday, modifier = Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp)) {
+                    Text("Today", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("${organizer.today.dueTodayTasks.size} due · ${organizer.today.overdueTasks.size} overdue · ${organizer.today.todayEvents.size} events")
+                }
+            }
+
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
@@ -175,6 +189,12 @@ fun DashboardScreen(
                 shape = MaterialTheme.shapes.large
             ) {
                 Text("Brain Dump", fontWeight = FontWeight.Bold)
+            }
+
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onTasks, modifier = Modifier.weight(1f)) { Text("Tasks") }
+                OutlinedButton(onClick = onEvents, modifier = Modifier.weight(1f)) { Text("Events") }
+                OutlinedButton(onClick = onMemories, modifier = Modifier.weight(1f)) { Text("Memories") }
             }
 
             Button(

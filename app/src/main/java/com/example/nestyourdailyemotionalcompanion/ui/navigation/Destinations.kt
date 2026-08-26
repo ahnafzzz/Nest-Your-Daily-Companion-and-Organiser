@@ -21,6 +21,18 @@ sealed interface Destination : NavKey {
     data object BrainDump : Destination
 
     @Serializable
+    data object Today : Destination
+
+    @Serializable
+    data object Tasks : Destination
+
+    @Serializable
+    data object Events : Destination
+
+    @Serializable
+    data object Memories : Destination
+
+    @Serializable
     data object Conversations : Destination
 
     @Serializable

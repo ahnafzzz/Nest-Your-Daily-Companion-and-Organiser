@@ -49,6 +49,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             NestYourDailyEmotionalCompanionTheme {
+                val organizerViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
+                    OrganizerViewModel(repository, authRepository)
+                }
                 val notificationPermissionState = rememberPermissionState(Manifest.permission.POST_NOTIFICATIONS)
                 LaunchedEffect(Unit) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -114,6 +117,11 @@ class MainActivity : ComponentActivity() {
                                 onTalkToAI = { backStack.add(Destination.AICompanion) },
                                 onTextChat = { backStack.add(Destination.TextCompanion) },
                                 onBrainDump = { backStack.add(Destination.BrainDump) },
+                                organizerViewModel = organizerViewModel,
+                                onToday = { backStack.add(Destination.Today) },
+                                onTasks = { backStack.add(Destination.Tasks) },
+                                onEvents = { backStack.add(Destination.Events) },
+                                onMemories = { backStack.add(Destination.Memories) },
                                 onNavigateToConversations = { backStack.add(Destination.Conversations) }
                             )
                         }
@@ -157,6 +165,10 @@ class MainActivity : ComponentActivity() {
                                 onBack = { backStack.removeLastOrNull() }
                             )
                         }
+                        entry<Destination.Today> { TodayScreen(organizerViewModel) { backStack.removeLastOrNull() } }
+                        entry<Destination.Tasks> { TasksScreen(organizerViewModel) { backStack.removeLastOrNull() } }
+                        entry<Destination.Events> { EventsScreen(organizerViewModel) { backStack.removeLastOrNull() } }
+                        entry<Destination.Memories> { MemoriesScreen(organizerViewModel) { backStack.removeLastOrNull() } }
                         entry<Destination.Conversations> {
                             ConversationsScreen(
                                 viewModel = dashboardViewModel,

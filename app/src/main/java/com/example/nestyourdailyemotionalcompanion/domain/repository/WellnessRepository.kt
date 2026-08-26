@@ -31,16 +31,19 @@ interface WellnessRepository {
 
     // Tasks
     suspend fun saveTask(task: Task)
+    suspend fun updateTask(task: Task)
     fun getAllTasks(userId: String): Flow<List<Task>>
     suspend fun deleteTask(task: Task)
 
     // Events
     suspend fun saveEvent(event: Event)
+    suspend fun updateEvent(event: Event)
     fun getAllEvents(userId: String): Flow<List<Event>>
     suspend fun deleteEvent(event: Event)
 
     // Memories
     suspend fun saveMemory(memory: Memory)
+    suspend fun updateMemory(memory: Memory)
     fun getAllMemories(userId: String): Flow<List<Memory>>
     suspend fun deleteMemory(memory: Memory)
 

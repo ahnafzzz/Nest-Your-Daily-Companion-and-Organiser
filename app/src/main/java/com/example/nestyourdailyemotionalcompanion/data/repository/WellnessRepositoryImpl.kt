@@ -49,6 +49,8 @@ class WellnessRepositoryImpl(private val wellnessDao: WellnessDao) : WellnessRep
     override suspend fun saveTask(task: Task) =
         wellnessDao.insertTask(task)
 
+    override suspend fun updateTask(task: Task) = wellnessDao.updateTask(task)
+
     override fun getAllTasks(userId: String): Flow<List<Task>> =
         wellnessDao.getAllTasks(userId)
 
@@ -58,6 +60,8 @@ class WellnessRepositoryImpl(private val wellnessDao: WellnessDao) : WellnessRep
     override suspend fun saveEvent(event: Event) =
         wellnessDao.insertEvent(event)
 
+    override suspend fun updateEvent(event: Event) = wellnessDao.updateEvent(event)
+
     override fun getAllEvents(userId: String): Flow<List<Event>> =
         wellnessDao.getAllEvents(userId)
 
@@ -66,6 +70,8 @@ class WellnessRepositoryImpl(private val wellnessDao: WellnessDao) : WellnessRep
 
     override suspend fun saveMemory(memory: Memory) =
         wellnessDao.insertMemory(memory)
+
+    override suspend fun updateMemory(memory: Memory) = wellnessDao.updateMemory(memory)
 
     override fun getAllMemories(userId: String): Flow<List<Memory>> =
         wellnessDao.getAllMemories(userId)

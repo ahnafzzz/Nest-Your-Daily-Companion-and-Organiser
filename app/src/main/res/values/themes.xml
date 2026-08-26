@@ -1,0 +1,4 @@
+<resources>
+
+    <style name="Theme.NestYourDailyEmotionalCompanion" parent="Theme.MaterialComponents.Light" />
+</resources>

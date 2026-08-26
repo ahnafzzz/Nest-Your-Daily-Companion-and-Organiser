@@ -1,0 +1,1 @@
+echo "alias 'run app'='./run_app.sh'" >> ~/.bashrc && source ~/.bashrcecho "alias 'run app'='./run_app.sh'" >> ~/.bashrc && source ~/.bashrc

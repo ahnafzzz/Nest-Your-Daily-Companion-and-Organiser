@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "668275453152",
+    "project_id": "nest-b5a83",
+    "storage_bucket": "nest-b5a83.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:668275453152:android:92e4b24722f859a9143485",
+        "android_client_info": {
+          "package_name": "com.example.nestyourdailyemotionalcompanion"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyB6PxxgLTLFd2huVXzkF9LG9MNViXPLPzs"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

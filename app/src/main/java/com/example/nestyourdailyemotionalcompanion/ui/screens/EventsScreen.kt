@@ -20,6 +20,7 @@ fun EventsScreen(viewModel: OrganizerViewModel, onBack: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<Event?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<Event?>(null) }
     Scaffold(
         topBar = { CenterAlignedTopAppBar(title = { Text("Events") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }) },
         floatingActionButton = { FloatingActionButton(onClick = { creating = true }) { Icon(Icons.Default.Add, "Add event") } }
@@ -32,13 +33,16 @@ fun EventsScreen(viewModel: OrganizerViewModel, onBack: () -> Unit) {
                     if (event.description.isNotBlank()) Text(event.description)
                     Text("Starts ${formatOrganizerTime(event.startAt)}")
                     event.endAt?.let { Text("Ends ${formatOrganizerTime(it)}") }
-                    OrganizerActions({ editing = event }, { viewModel.deleteEvent(event) })
+                    OrganizerActions({ editing = event }, { pendingDelete = event })
                 } }
             }
         }
     }
     if (creating || editing != null) EventEditor(editing, viewModel::newEvent, { creating = false; editing = null }) {
         viewModel.saveEvent(it); creating = false; editing = null
+    }
+    pendingDelete?.let { event ->
+        ConfirmOrganizerDelete("event", { viewModel.deleteEvent(event); pendingDelete = null }, { pendingDelete = null })
     }
 }
 

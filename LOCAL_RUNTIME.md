@@ -1,14 +1,16 @@
-# Nest local runtime
+# Nest local runtime quick reference
 
-Start the Companion runtime, then FastAPI:
+The authoritative architecture, provisioning, privacy, troubleshooting, and demo documentation is
+in [README.md](README.md).
+
+For the normal emulator/demo workflow:
 
 ```bash
-./nest-backend/run-qwen.sh
-./nest-backend/run-backend.sh
+./start-nest.sh
 ```
 
-Voice uses CPU-only whisper.cpp and Piper subprocesses managed by FastAPI. Provision them
-once before starting the backend:
+Press Ctrl+C to stop both services. Voice uses CPU-only whisper.cpp and Piper subprocesses managed
+by FastAPI. Provision them once before starting the backend:
 
 ```bash
 ./nest-backend/provision-speech.sh

@@ -133,7 +133,9 @@ than a task. Never invent a date, time, location, priority, or detail. Use null 
 missing. Put only genuinely ambiguous information that prevents safe structuring in unresolved.
 Only emit RFC 3339 timestamps with a timezone when the user's wording and supplied current time are
 sufficient to determine them. An event may have a null start_at when its timing is ambiguous. Do
-not provide advice or prose outside the schema.
+not provide advice or prose outside the schema. Classification examples: "submit the report
+tomorrow" is a task; "project meeting tomorrow from 2 PM to 3 PM" is an event; "remember that my
+supervisor prefers email" is a memory; and "remember to email my supervisor" is a task.
 """.strip()
 
 
@@ -269,18 +271,24 @@ class OrganizerService:
 
         normalized_source = " ".join(source_text.split())
         brain_dump_id = hashlib.sha256(normalized_source.encode("utf-8")).hexdigest()[:24]
-        unresolved = [item.strip() for item in raw.unresolved if item.strip()]
+        unresolved = [
+            cleaned for item in raw.unresolved
+            if (cleaned := self._clean_optional(item)) is not None
+        ]
 
         tasks = []
         for index, item in enumerate(raw.tasks):
             due_at = self._timestamp_or_none(item.due_at, f"Task '{item.title}' due date", unresolved)
+            priority = self._clean_optional(item.priority)
+            if priority and priority.lower() not in normalized_source.lower():
+                priority = None
             tasks.append(
                 OrganizerTaskResponse(
                     id=self._item_id(brain_dump_id, "task", index, item.title),
                     title=item.title.strip(),
                     description=self._clean_optional(item.description),
                     due_at=due_at,
-                    priority=self._clean_optional(item.priority),
+                    priority=priority,
                 )
             )
 
@@ -378,7 +386,7 @@ class OrganizerService:
 
     @staticmethod
     def _timestamp_or_none(value: str | None, label: str, unresolved: list[str]) -> int | None:
-        if value is None or not value.strip():
+        if value is None or value.strip().lower() in {"", "null", "none", "unknown", "n/a"}:
             return None
         try:
             parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
@@ -394,7 +402,7 @@ class OrganizerService:
         if value is None:
             return None
         cleaned = value.strip()
-        return cleaned or None
+        return None if cleaned.lower() in {"", "null", "none", "unknown", "n/a"} else cleaned
 
     @staticmethod
     def _item_id(brain_dump_id: str, kind: str, index: int, value: str) -> str:

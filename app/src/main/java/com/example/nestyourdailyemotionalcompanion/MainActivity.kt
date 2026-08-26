@@ -12,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.nestyourdailyemotionalcompanion.data.local.NestDatabase
 import com.example.nestyourdailyemotionalcompanion.data.repository.AuthRepositoryImpl
 import com.example.nestyourdailyemotionalcompanion.data.repository.WellnessRepositoryImpl
@@ -43,18 +44,17 @@ class MainActivity : ComponentActivity() {
         val preferencesRepository = UserPreferencesRepository(applicationContext)
         val nestRepository = NestRepositoryImpl(RetrofitClient.nestApi, preferencesRepository)
         
-        val surveyViewModel = SurveyViewModel(repository, authRepository)
-        val dashboardViewModel = DashboardViewModel(repository, authRepository)
-        val authViewModel = AuthViewModel(authRepository)
-
         val openSurvey = intent.getBooleanExtra("OPEN_SURVEY", false)
 
         setContent {
             NestYourDailyEmotionalCompanionTheme {
-                val organizerViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
+                val surveyViewModel = viewModel { SurveyViewModel(repository, authRepository) }
+                val dashboardViewModel = viewModel { DashboardViewModel(repository, authRepository) }
+                val authViewModel = viewModel { AuthViewModel(authRepository) }
+                val organizerViewModel = viewModel {
                     OrganizerViewModel(repository, authRepository)
                 }
-                val runtimeConfigViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
+                val runtimeConfigViewModel = viewModel {
                     RuntimeConfigViewModel(nestRepository)
                 }
                 val notificationPermissionState = rememberPermissionState(Manifest.permission.POST_NOTIFICATIONS)
@@ -138,7 +138,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         entry<Destination.AICompanion> {
-                            val localCompanionViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
+                            val localCompanionViewModel = viewModel {
                                 CompanionViewModel(application, repository, authRepository, nestRepository)
                             }
                             CompanionScreen(
@@ -147,7 +147,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         entry<Destination.TextCompanion> {
-                            val localCompanionViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
+                            val localCompanionViewModel = viewModel {
                                 CompanionViewModel(
                                     application,
                                     repository,
@@ -163,7 +163,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                         entry<Destination.BrainDump> {
-                            val brainDumpViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
+                            val brainDumpViewModel = viewModel {
                                 BrainDumpViewModel(repository, authRepository, nestRepository)
                             }
                             BrainDumpScreen(

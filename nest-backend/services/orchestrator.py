@@ -14,7 +14,7 @@ from models import (
     utc_now,
 )
 from services.companion import CompanionService
-from services.emotion import EmotionService
+from services.emotion import EmotionService, EmotionSignal
 
 logger = logging.getLogger(__name__)
 
@@ -63,12 +63,25 @@ class NestOrchestrator:
             session.commit()
             session.refresh(user_message)
 
-        try:
-            signal = self.emotion.classify(payload.message)
-        except Exception as exc:
-            logger.warning("Emotion service failed: %s", type(exc).__name__)
-            signal = None
-        if signal is not None:
+        existing_emotion = session.exec(
+            select(EmotionRecord).where(EmotionRecord.message_id == user_message.id)
+        ).first()
+        if existing_emotion is not None:
+            try:
+                scores = json.loads(existing_emotion.scores_json)
+                if not isinstance(scores, dict):
+                    raise ValueError("emotion scores must be an object")
+                signal = EmotionSignal(existing_emotion.primary_emotion, scores)
+            except (json.JSONDecodeError, TypeError, ValueError):
+                logger.warning("Stored emotion signal is unreadable")
+                signal = None
+        else:
+            try:
+                signal = self.emotion.classify(payload.message)
+            except Exception as exc:
+                logger.warning("Emotion service failed: %s", type(exc).__name__)
+                signal = None
+        if signal is not None and existing_emotion is None:
             session.add(
                 EmotionRecord(
                     conversation_id=payload.conversation_id,

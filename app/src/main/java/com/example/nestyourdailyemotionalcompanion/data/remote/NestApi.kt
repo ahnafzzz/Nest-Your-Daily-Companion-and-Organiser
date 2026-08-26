@@ -13,9 +13,6 @@ interface NestApi {
     @GET
     suspend fun getHealth(@Url url: String): HealthResponse
 
-    @GET("api/v1/hello")
-    suspend fun getHello(): HelloResponse
-
     @POST
     suspend fun sendNestMessage(@Url url: String, @Body request: NestMessageRequest): NestMessageResponse
 
@@ -29,7 +26,4 @@ interface NestApi {
     @POST
     suspend fun synthesizeVoice(@Url url: String, @Body request: SynthesisRequest): ResponseBody
 
-    companion object {
-        const val BASE_URL_EMULATOR = "http://10.0.2.2:8000/"
-    }
 }

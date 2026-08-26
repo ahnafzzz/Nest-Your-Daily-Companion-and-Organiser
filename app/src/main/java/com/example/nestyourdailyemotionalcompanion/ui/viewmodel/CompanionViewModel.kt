@@ -21,6 +21,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.yield
 
+private const val VOICE_CACHE_MAX_AGE_MS = 24 * 60 * 60 * 1_000L
+
+internal fun cleanupStaleVoiceCache(cacheDir: File, now: Long = System.currentTimeMillis()) {
+    listOf("voice-turns", "voice-replies").forEach { directoryName ->
+        val directory = File(cacheDir, directoryName)
+        directory.listFiles()?.forEach { file ->
+            if (file.isFile && now - file.lastModified() >= VOICE_CACHE_MAX_AGE_MS) file.delete()
+        }
+        if (directory.listFiles().isNullOrEmpty()) directory.delete()
+    }
+}
+
 enum class VoiceStage { IDLE, RECORDING, TRANSCRIBING, SENDING, THINKING, SPEAKING }
 
 data class CompanionState(
@@ -48,6 +60,10 @@ class CompanionViewModel(
     private val nestRepository: NestRepository,
     private val conversationType: String = ConversationType.VOICE
 ) : AndroidViewModel(application) {
+    init {
+        cleanupStaleVoiceCache(application.cacheDir)
+    }
+
     val conversationId: String = UUID.randomUUID().toString()
     private val startedAt = System.currentTimeMillis()
     private val sessionMessages = mutableListOf<String>()

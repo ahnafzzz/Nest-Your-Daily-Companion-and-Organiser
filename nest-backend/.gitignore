@@ -4,3 +4,4 @@ model-cache/
 *.log
 __pycache__/
 .pytest_cache/
+nest.db

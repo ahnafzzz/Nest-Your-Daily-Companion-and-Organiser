@@ -20,6 +20,7 @@ fun MemoriesScreen(viewModel: OrganizerViewModel, onBack: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<Memory?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<Memory?>(null) }
     Scaffold(
         topBar = { CenterAlignedTopAppBar(title = { Text("Memories") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }) },
         floatingActionButton = { FloatingActionButton(onClick = { creating = true }) { Icon(Icons.Default.Add, "Add memory") } }
@@ -30,13 +31,16 @@ fun MemoriesScreen(viewModel: OrganizerViewModel, onBack: () -> Unit) {
                 Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(14.dp)) {
                     Text(memory.content, style = MaterialTheme.typography.bodyLarge)
                     Text(memory.category, color = MaterialTheme.colorScheme.secondary)
-                    OrganizerActions({ editing = memory }, { viewModel.deleteMemory(memory) })
+                    OrganizerActions({ editing = memory }, { pendingDelete = memory })
                 } }
             }
         }
     }
     if (creating || editing != null) MemoryEditor(editing, viewModel::newMemory, { creating = false; editing = null }) {
         viewModel.saveMemory(it); creating = false; editing = null
+    }
+    pendingDelete?.let { memory ->
+        ConfirmOrganizerDelete("memory", { viewModel.deleteMemory(memory); pendingDelete = null }, { pendingDelete = null })
     }
 }
 

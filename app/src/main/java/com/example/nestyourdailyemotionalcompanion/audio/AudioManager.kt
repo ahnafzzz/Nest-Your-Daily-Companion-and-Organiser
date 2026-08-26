@@ -53,6 +53,7 @@ class AudioManager(
             return false
         }
 
+        var openedSessionFile = false
         if (outputFile != null && recordingFile == null) {
             try {
                 outputFile.parentFile?.mkdirs()
@@ -61,6 +62,7 @@ class AudioManager(
                     write(ByteArray(WAV_HEADER_SIZE))
                 }
                 recordedBytes = 0L
+                openedSessionFile = true
             } catch (e: Exception) {
                 audioRecord?.release()
                 audioRecord = null
@@ -76,7 +78,11 @@ class AudioManager(
                 }
                 turnRecordedBytes = 0L
             } catch (e: Exception) {
-                audioRecord?.release(); audioRecord = null; closeTurnRecordingFile(); return false
+                audioRecord?.release()
+                audioRecord = null
+                closeTurnRecordingFile()
+                if (openedSessionFile) closeRecordingFile()
+                return false
             }
         }
 
@@ -155,22 +161,6 @@ class AudioManager(
 
     fun finishRecording() {
         stopRecording(finalizeFile = true)
-    }
-
-    /** Adds Gemini's 24 kHz PCM16 response to the 16 kHz mono session WAV. */
-    fun appendAssistantAudio(pcm24Khz: ByteArray) {
-        if (pcm24Khz.size < 2 || recordingFile == null) return
-        val sourceSamples = pcm24Khz.size / 2
-        val targetSamples = sourceSamples * SAMPLE_RATE / ASSISTANT_SAMPLE_RATE
-        val pcm16Khz = ByteArray(targetSamples * 2)
-        repeat(targetSamples) { targetIndex ->
-            val sourceIndex = targetIndex * ASSISTANT_SAMPLE_RATE / SAMPLE_RATE
-            val sourceOffset = sourceIndex * 2
-            val targetOffset = targetIndex * 2
-            pcm16Khz[targetOffset] = pcm24Khz[sourceOffset]
-            pcm16Khz[targetOffset + 1] = pcm24Khz[sourceOffset + 1]
-        }
-        appendPcmToRecording(pcm16Khz)
     }
 
     /** Appends PCM data from a synthesized WAV into the persistent 16 kHz session archive. */
@@ -263,6 +253,5 @@ class AudioManager(
 
     private companion object {
         const val WAV_HEADER_SIZE = 44
-        const val ASSISTANT_SAMPLE_RATE = 24000
     }
 }

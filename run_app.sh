@@ -1,17 +1,20 @@
-#!/bin/bash
+#!/usr/bin/env bash
+set -euo pipefail
 
-# Navigate to project root if not already there
-cd "$(dirname "$0")"
+project_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+cd "$project_root"
+command -v adb >/dev/null || { echo "ERROR: adb is not installed or not on PATH" >&2; exit 1; }
 
-echo "🚀 Building and installing Nest..."
-if ./gradlew installDebug; then
-    echo "✅ Build Successful. Launching app..."
-    devices=$(adb devices | grep -w "device" | cut -f1)
-    for device in $devices; do
-        echo "Starting on target device: $device..."
-        adb -s "$device" shell am start -n com.example.nestyourdailyemotionalcompanion/.MainActivity
-    done
-else
-    echo "❌ Build Failed. Please check the logs above."
+mapfile -t devices < <(adb devices | awk '$2 == "device" {print $1}')
+if (( ${#devices[@]} == 0 )); then
+    echo "ERROR: no authorized Android emulator or device is connected" >&2
     exit 1
 fi
+
+echo "Building and installing Nest debug APK..."
+./gradlew installDebug
+for device in "${devices[@]}"; do
+    echo "Launching Nest on $device"
+    adb -s "$device" shell am start \
+        -n com.example.nestyourdailyemotionalcompanion/.MainActivity >/dev/null
+done

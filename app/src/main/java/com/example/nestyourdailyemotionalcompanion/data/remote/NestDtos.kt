@@ -12,11 +12,6 @@ data class HealthResponse(
 )
 
 @JsonClass(generateAdapter = true)
-data class HelloResponse(
-    @Json(name = "message") val message: String
-)
-
-@JsonClass(generateAdapter = true)
 data class NestMessageRequest(
     @Json(name = "conversation_id") val conversationId: String,
     @Json(name = "message") val message: String,

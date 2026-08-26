@@ -20,6 +20,7 @@ fun TasksScreen(viewModel: OrganizerViewModel, onBack: () -> Unit) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<Task?>(null) }
     var creating by remember { mutableStateOf(false) }
+    var pendingDelete by remember { mutableStateOf<Task?>(null) }
     Scaffold(
         topBar = { CenterAlignedTopAppBar(title = { Text("Tasks") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }) },
         floatingActionButton = { FloatingActionButton(onClick = { creating = true }) { Icon(Icons.Default.Add, "Add task") } }
@@ -33,13 +34,16 @@ fun TasksScreen(viewModel: OrganizerViewModel, onBack: () -> Unit) {
                         if (task.description.isNotBlank()) Text(task.description)
                         Text(task.dueAt?.let { "Due ${formatOrganizerTime(it)}" } ?: "No due date")
                     } }
-                    OrganizerActions({ editing = task }, { viewModel.deleteTask(task) })
+                    OrganizerActions({ editing = task }, { pendingDelete = task })
                 } }
             }
         }
     }
     if (creating || editing != null) TaskEditor(editing, viewModel::newTask, { creating = false; editing = null }) { task ->
         viewModel.saveTask(task); creating = false; editing = null
+    }
+    pendingDelete?.let { task ->
+        ConfirmOrganizerDelete("task", { viewModel.deleteTask(task); pendingDelete = null }, { pendingDelete = null })
     }
 }
 

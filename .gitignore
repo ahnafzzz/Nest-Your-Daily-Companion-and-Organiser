@@ -17,3 +17,11 @@ local.properties
 .agent
 .artifacts
 .idea
+
+# Local runtime data and diagnostic exports. Never commit user content.
+/check_db/
+/check_emulator_db/
+/emulator_nest_database*
+/nest_database*
+/phone_nest_database*
+/nest_data*.csv

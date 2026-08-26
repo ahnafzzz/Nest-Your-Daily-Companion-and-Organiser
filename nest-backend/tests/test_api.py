@@ -56,6 +56,15 @@ class MockEmotion:
         return EmotionSignal("nervousness", {"nervousness": 0.81, "fear": 0.72})
 
 
+class CountingEmotion(MockEmotion):
+    def __init__(self):
+        self.calls = 0
+
+    def classify(self, text):
+        self.calls += 1
+        return super().classify(text)
+
+
 class FailingEmotion:
     def classify(self, text):
         raise RuntimeError("classifier failed")
@@ -253,7 +262,8 @@ async def test_conversation_history_and_emotion_are_stored_in_order():
 @pytest.mark.anyio
 async def test_retry_after_model_failure_does_not_duplicate_user_context():
     companion = FailOnceCompanion()
-    app, engine = make_client(companion=companion)
+    emotion = CountingEmotion()
+    app, engine = make_client(companion=companion, emotion=emotion)
     body = {
         "conversation_id": "retry-conversation",
         "message": "Hello Nest",
@@ -268,10 +278,13 @@ async def test_retry_after_model_failure_does_not_duplicate_user_context():
     assert third.status_code == 200
     with Session(engine) as session:
         messages = session.exec(select(ConversationMessage)).all()
+        emotions = session.exec(select(EmotionRecord)).all()
     assert [(item.role, item.content) for item in messages] == [
         ("USER", "Hello Nest"),
         ("ASSISTANT", companion.reply),
     ]
+    assert emotion.calls == 1
+    assert len(emotions) == 1
 
 
 @pytest.mark.anyio
@@ -375,3 +388,14 @@ def test_identical_source_produces_stable_ids_for_duplicate_prevention():
     second = service._validate_result("Submit   report", raw)
     assert first.brain_dump_id == second.brain_dump_id
     assert first.tasks[0].id == second.tasks[0].id
+
+
+def test_null_strings_and_invented_priority_are_removed():
+    raw = '{"tasks":[{"title":"Submit report","description":null,"due_at":"null","priority":"medium"}],"events":[{"title":"Meeting","description":null,"start_at":"null","end_at":"none","location":"null"}],"memories":[],"unresolved":["null"]}'
+    result = OrganizerService()._validate_result("Submit report and attend a meeting.", raw)
+    assert result.tasks[0].priority is None
+    assert result.tasks[0].due_at is None
+    assert result.events[0].start_at is None
+    assert result.events[0].end_at is None
+    assert result.events[0].location is None
+    assert "null" not in result.unresolved

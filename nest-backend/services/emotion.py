@@ -1,4 +1,5 @@
 import logging
+import threading
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -21,34 +22,42 @@ class EmotionService:
         self._pipeline = None
         self._labels: list[str] = []
         self._load_attempted = False
+        self._load_lock = threading.Lock()
 
     def _load(self):
         if self._load_attempted:
             return self._pipeline
-        self._load_attempted = True
-        try:
-            from transformers import AutoModelForSequenceClassification, AutoTokenizer, pipeline
-            from transformers.utils import cached_file
+        with self._load_lock:
+            if self._load_attempted:
+                return self._pipeline
+            self._load_attempted = True
+            try:
+                from transformers import AutoModelForSequenceClassification, AutoTokenizer, pipeline
+                from transformers.utils import cached_file
 
-            tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, local_files_only=True)
-            model = AutoModelForSequenceClassification.from_pretrained(
-                MODEL_ID,
-                local_files_only=True,
-            )
-            labels_path = cached_file(MODEL_ID, "labels.txt", local_files_only=True)
-            with open(labels_path, encoding="utf-8") as labels_file:
-                self._labels = [label.strip() for label in labels_file if label.strip()]
-            self._pipeline = pipeline(
-                "text-classification",
-                model=model,
-                tokenizer=tokenizer,
-                device=-1,
-                top_k=None,
-            )
-        except Exception as exc:
-            logger.warning("Emotion model unavailable: %s", type(exc).__name__)
-            self._pipeline = None
+                tokenizer = AutoTokenizer.from_pretrained(MODEL_ID, local_files_only=True)
+                model = AutoModelForSequenceClassification.from_pretrained(
+                    MODEL_ID,
+                    local_files_only=True,
+                )
+                labels_path = cached_file(MODEL_ID, "labels.txt", local_files_only=True)
+                with open(labels_path, encoding="utf-8") as labels_file:
+                    self._labels = [label.strip() for label in labels_file if label.strip()]
+                self._pipeline = pipeline(
+                    "text-classification",
+                    model=model,
+                    tokenizer=tokenizer,
+                    device=-1,
+                    top_k=None,
+                )
+            except Exception as exc:
+                logger.warning("Emotion model unavailable: %s", type(exc).__name__)
+                self._pipeline = None
         return self._pipeline
+
+    def preload(self) -> bool:
+        """Load cached weights before serving requests; failure remains non-fatal."""
+        return self._load() is not None
 
     def classify(self, text: str) -> EmotionSignal | None:
         if len(text.split()) < 2:

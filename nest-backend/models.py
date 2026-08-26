@@ -46,10 +46,6 @@ class HealthResponse(BaseModel):
     organizer: str = "unknown"
 
 
-class HelloResponse(BaseModel):
-    message: str
-
-
 class NestMessageRequest(BaseModel):
     conversation_id: str = PydanticField(min_length=1, max_length=128)
     message: str = PydanticField(min_length=1, max_length=8_000)

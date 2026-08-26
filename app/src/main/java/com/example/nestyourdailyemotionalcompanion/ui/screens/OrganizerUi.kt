@@ -70,3 +70,18 @@ internal fun OrganizerActions(onEdit: () -> Unit, onDelete: () -> Unit) {
         Button(onClick = onDelete) { Text("Delete") }
     }
 }
+
+@Composable
+internal fun ConfirmOrganizerDelete(
+    itemName: String,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Delete $itemName?") },
+        text = { Text("This removes it from this device and cannot be undone.") },
+        confirmButton = { Button(onClick = onConfirm) { Text("Delete") } },
+        dismissButton = { Button(onClick = onDismiss) { Text("Cancel") } }
+    )
+}

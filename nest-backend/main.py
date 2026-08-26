@@ -1,16 +1,19 @@
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+import logging
+import os
+import time
 
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import Response
 from sqlmodel import Session
-from starlette.concurrency import run_in_threadpool
 
 from database import create_db_and_tables, get_session
 from models import (
     BrainDumpRequest,
     BrainDumpResponse,
     HealthResponse,
-    HelloResponse,
     NestMessageRequest,
     NestMessageResponse,
     SynthesisRequest,
@@ -22,10 +25,32 @@ from services.orchestrator import NestOrchestrator
 from services.organizer import OrganizerInvalidOutput, OrganizerService, OrganizerUnavailable
 from services.speech import SpeechService, SttFailed, SttUnavailable, TtsFailed, TtsUnavailable
 
+logger = logging.getLogger("uvicorn.error")
+
+
+async def run_model_call(function, *args):
+    # A short-lived executor prevents Python 3.14's default executor from retaining stale
+    # worker state across repeated ASGI event loops in the backend test/runtime environment.
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="nest-runtime")
+    try:
+        return await asyncio.get_running_loop().run_in_executor(executor, function, *args)
+    finally:
+        executor.shutdown(wait=False, cancel_futures=True)
+
 
 @asynccontextmanager
-async def lifespan(_: FastAPI):
+async def lifespan(application: FastAPI):
     create_db_and_tables()
+    if os.getenv("EMOTION_PRELOAD", "true").lower() == "true":
+        started = time.monotonic()
+        preload = getattr(application.state.emotion_service, "preload", None)
+        if preload is not None:
+            available = await run_model_call(preload)
+            logger.info(
+                "Emotion runtime preload %s in %.2fs",
+                "completed" if available else "unavailable",
+                time.monotonic() - started,
+            )
     yield
 
 
@@ -55,17 +80,13 @@ def create_app(
             organizer="available" if organizer_ready else "unavailable",
         )
 
-    @application.get("/api/v1/hello", response_model=HelloResponse)
-    async def get_hello():
-        return HelloResponse(message="Hello from Nest 🪺")
-
     @application.post("/api/v1/voice/transcribe", response_model=TranscriptionResponse)
     async def transcribe_voice(audio: UploadFile = File(...)):
         data = await audio.read(10 * 1024 * 1024 + 1)
         if len(data) > 10 * 1024 * 1024:
             raise HTTPException(status_code=413, detail={"code": "AUDIO_TOO_LARGE"})
         try:
-            transcript = await run_in_threadpool(application.state.speech_service.transcribe, data)
+            transcript = await run_model_call(application.state.speech_service.transcribe, data)
             return TranscriptionResponse(transcript=transcript)
         except SttUnavailable as exc:
             raise HTTPException(status_code=503, detail={"code": "STT_UNAVAILABLE", "message": str(exc)}) from exc
@@ -75,7 +96,7 @@ def create_app(
     @application.post("/api/v1/voice/synthesize")
     async def synthesize_voice(payload: SynthesisRequest):
         try:
-            audio = await run_in_threadpool(application.state.speech_service.synthesize, payload.text)
+            audio = await run_model_call(application.state.speech_service.synthesize, payload.text)
             return Response(content=audio, media_type="audio/wav")
         except TtsUnavailable as exc:
             raise HTTPException(status_code=503, detail={"code": "TTS_UNAVAILABLE", "message": str(exc)}) from exc
@@ -102,7 +123,7 @@ def create_app(
     @application.post("/api/v1/nest/brain-dump", response_model=BrainDumpResponse)
     async def post_brain_dump(payload: BrainDumpRequest):
         try:
-            return await run_in_threadpool(
+            return await run_model_call(
                 application.state.organizer_service.organize,
                 payload.source_text,
             )

@@ -10,9 +10,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from database import get_session
 from main import create_app
-from models import ConversationMessage, EmotionRecord
+from models import (
+    BrainDumpResponse,
+    ConversationMessage,
+    EmotionRecord,
+    OrganizerEventResponse,
+    OrganizerMemoryResponse,
+    OrganizerTaskResponse,
+)
 from services.companion import CompanionUnavailable
 from services.emotion import EmotionSignal
+from services.organizer import OrganizerInvalidOutput, OrganizerService, OrganizerUnavailable
 
 
 class MockCompanion:
@@ -40,14 +48,64 @@ class FailingEmotion:
         raise RuntimeError("classifier failed")
 
 
-def make_client(companion=None, emotion=None):
+class MockOrganizer:
+    def organize(self, source_text):
+        return BrainDumpResponse(
+            brain_dump_id="stable-brain-dump-id",
+            source_text=source_text,
+            tasks=[
+                OrganizerTaskResponse(
+                    id="task-1", title="Submit report", due_at=None, priority="high"
+                )
+            ],
+            events=[
+                OrganizerEventResponse(
+                    id="event-1", title="Project meeting", start_at=1_800_000_000_000
+                )
+            ],
+            memories=[
+                OrganizerMemoryResponse(
+                    id="memory-1", content="Mina prefers email", category="people"
+                )
+            ],
+            unresolved=[],
+        )
+
+
+class InvalidOrganizer:
+    def organize(self, source_text):
+        raise OrganizerInvalidOutput("The organizer returned invalid structured data")
+
+
+class FailingOrganizer:
+    def organize(self, source_text):
+        raise OrganizerUnavailable("The local Nest organizer model is unavailable")
+
+
+class AmbiguousOrganizer:
+    def organize(self, source_text):
+        return BrainDumpResponse(
+            brain_dump_id="ambiguous-id",
+            source_text=source_text,
+            tasks=[],
+            events=[OrganizerEventResponse(id="event-ambiguous", title="Meet Alex")],
+            memories=[],
+            unresolved=["Event 'Meet Alex' needs a specific date and time."],
+        )
+
+
+def make_client(companion=None, emotion=None, organizer=None):
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
     SQLModel.metadata.create_all(engine)
-    app = create_app(companion or MockCompanion(), emotion or MockEmotion())
+    app = create_app(
+        companion or MockCompanion(),
+        emotion or MockEmotion(),
+        organizer or MockOrganizer(),
+    )
 
     async def test_session():
         with Session(engine) as session:
@@ -158,3 +216,78 @@ async def test_conversation_history_and_emotion_are_stored_in_order():
     second_context = companion.contexts[1][0]
     assert second_context[0]["content"] == "I present Friday."
     assert second_context[-1]["content"] == "I'm not prepared."
+
+
+@pytest.mark.anyio
+async def test_brain_dump_rejects_blank_input():
+    app, _ = make_client()
+    async with client_for(app) as client:
+        response = await client.post(
+            "/api/v1/nest/brain-dump", json={"source_text": "   "}
+        )
+    assert response.status_code == 422
+
+
+@pytest.mark.anyio
+async def test_brain_dump_returns_mixed_structured_result():
+    app, _ = make_client()
+    source = "Submit my report, attend the project meeting, and remember Mina prefers email."
+    async with client_for(app) as client:
+        response = await client.post(
+            "/api/v1/nest/brain-dump", json={"source_text": source}
+        )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["source_text"] == source
+    assert body["tasks"][0]["title"] == "Submit report"
+    assert body["events"][0]["start_at"] == 1_800_000_000_000
+    assert body["memories"][0]["category"] == "people"
+
+
+@pytest.mark.anyio
+async def test_brain_dump_preserves_ambiguous_event_time():
+    app, _ = make_client(organizer=AmbiguousOrganizer())
+    async with client_for(app) as client:
+        response = await client.post(
+            "/api/v1/nest/brain-dump", json={"source_text": "Meet Alex sometime."}
+        )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["events"][0]["start_at"] is None
+    assert body["unresolved"]
+
+
+@pytest.mark.anyio
+async def test_invalid_organizer_output_returns_structured_502():
+    app, _ = make_client(organizer=InvalidOrganizer())
+    async with client_for(app) as client:
+        response = await client.post(
+            "/api/v1/nest/brain-dump", json={"source_text": "Remember this."}
+        )
+    assert response.status_code == 502
+    assert response.json()["detail"]["code"] == "ORGANIZER_INVALID_OUTPUT"
+
+
+@pytest.mark.anyio
+async def test_unavailable_organizer_returns_structured_503():
+    app, _ = make_client(organizer=FailingOrganizer())
+    async with client_for(app) as client:
+        response = await client.post(
+            "/api/v1/nest/brain-dump", json={"source_text": "Remember this."}
+        )
+    assert response.status_code == 503
+    assert response.json()["detail"]["code"] == "ORGANIZER_UNAVAILABLE"
+
+
+def test_malformed_model_json_is_rejected_before_response_or_persistence():
+    with pytest.raises(OrganizerInvalidOutput):
+        OrganizerService()._validate_result("Remember this", "not valid json")
+
+
+def test_identical_source_produces_stable_ids_for_duplicate_prevention():
+    service = OrganizerService()
+    raw = '{"tasks":[{"title":"Submit report","description":null,"due_at":null,"priority":null}],"events":[],"memories":[],"unresolved":[]}'
+    first = service._validate_result("Submit report", raw)
+    second = service._validate_result("Submit   report", raw)
+    assert first.brain_dump_id == second.brain_dump_id
+    assert first.tasks[0].id == second.tasks[0].id

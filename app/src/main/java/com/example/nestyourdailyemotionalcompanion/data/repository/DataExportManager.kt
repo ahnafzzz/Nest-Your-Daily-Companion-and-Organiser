@@ -1,6 +1,6 @@
 package com.example.nestyourdailyemotionalcompanion.data.repository
 
-import com.example.nestyourdailyemotionalcompanion.data.local.entity.ChatLog
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationMessage
 import com.example.nestyourdailyemotionalcompanion.data.local.entity.EmotionRecord
 import com.example.nestyourdailyemotionalcompanion.data.local.entity.SurveyResponse
 import org.json.JSONArray
@@ -16,7 +16,7 @@ class DataExportManager {
     fun exportToCsv(
         records: List<EmotionRecord>,
         responses: List<SurveyResponse>,
-        chatLogs: List<ChatLog>
+        chatLogs: List<ConversationMessage>
     ): String {
         val sb = StringBuilder()
         sb.append("Type,Timestamp,Stress,Anxiety,Mood,Hope,Confidence,Energy,Productivity,Sleep,Social,QuestionId,Response,Role,Content,SessionId\n")
@@ -34,7 +34,7 @@ class DataExportManager {
         }
 
         chatLogs.forEach {
-            sb.append(listOf("ChatLog", it.timestamp, "", "", "", "", "", "", "", "", "", "", "", it.role, it.content, it.sessionId)
+            sb.append(listOf("ChatLog", it.timestamp, "", "", "", "", "", "", "", "", "", "", "", it.role, it.content, it.conversationId)
                 .joinToString(",", transform = ::csvField))
                 .append('\n')
         }
@@ -45,7 +45,7 @@ class DataExportManager {
     fun exportToJson(
         records: List<EmotionRecord>,
         responses: List<SurveyResponse>,
-        chatLogs: List<ChatLog>
+        chatLogs: List<ConversationMessage>
     ): String {
         val root = JSONObject()
         
@@ -84,7 +84,7 @@ class DataExportManager {
                 put("timestamp", it.timestamp)
                 put("role", it.role)
                 put("content", it.content)
-                put("sessionId", it.sessionId)
+                put("sessionId", it.conversationId)
             }
             chatLogsArray.put(obj)
         }

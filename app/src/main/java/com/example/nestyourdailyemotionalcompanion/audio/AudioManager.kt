@@ -3,8 +3,9 @@ package com.example.nestyourdailyemotionalcompanion.audio
 import android.annotation.SuppressLint
 import android.media.*
 import android.util.Base64
+import java.io.File
+import java.io.RandomAccessFile
 import kotlinx.coroutines.*
-import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.sqrt
 
@@ -18,12 +19,17 @@ class AudioManager(
     private val BUFFER_SIZE_IN = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_CONFIG_IN, AUDIO_FORMAT)
 
     private var audioRecord: AudioRecord? = null
+    private var recordingFile: RandomAccessFile? = null
+    private var recordedBytes = 0L
+    private val recordingFileLock = Any()
     
+    @Volatile
     private var isRecording = false
+    private var recordingJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.IO + Job())
 
     @SuppressLint("MissingPermission")
-    fun startRecording(): Boolean {
+    fun startRecording(outputFile: File? = null): Boolean {
         if (isRecording) return true
         if (BUFFER_SIZE_IN <= 0) return false
         
@@ -45,10 +51,33 @@ class AudioManager(
             return false
         }
 
-        audioRecord?.startRecording()
+        if (outputFile != null && recordingFile == null) {
+            try {
+                outputFile.parentFile?.mkdirs()
+                recordingFile = RandomAccessFile(outputFile, "rw").apply {
+                    setLength(0)
+                    write(ByteArray(WAV_HEADER_SIZE))
+                }
+                recordedBytes = 0L
+            } catch (e: Exception) {
+                audioRecord?.release()
+                audioRecord = null
+                recordingFile = null
+                return false
+            }
+        }
+
+        try {
+            audioRecord?.startRecording()
+        } catch (e: Exception) {
+            audioRecord?.release()
+            audioRecord = null
+            closeRecordingFile()
+            return false
+        }
         isRecording = true
 
-        scope.launch {
+        recordingJob = scope.launch {
             val buffer = ByteArray(BUFFER_SIZE_IN)
             while (isRecording) {
                 val read = audioRecord?.read(buffer, 0, buffer.size) ?: 0
@@ -58,6 +87,7 @@ class AudioManager(
                 }
                 if (read > 0) {
                     val chunk = buffer.copyOf(read)
+                    appendPcmToRecording(chunk)
                     val base64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
                     onAudioChunkCaptured(base64)
                     
@@ -69,7 +99,7 @@ class AudioManager(
         return true
     }
 
-    fun stopRecording() {
+    fun stopRecording(finalizeFile: Boolean = false) {
         isRecording = false
         try {
             if (audioRecord?.state == AudioRecord.STATE_INITIALIZED) {
@@ -84,6 +114,9 @@ class AudioManager(
                 // Ignore
             }
             audioRecord = null
+            recordingJob?.cancel()
+            recordingJob = null
+            if (finalizeFile) closeRecordingFile()
         }
     }
 
@@ -102,7 +135,92 @@ class AudioManager(
     }
 
     fun release() {
-        stopRecording()
+        stopRecording(finalizeFile = true)
         scope.cancel()
+    }
+
+    fun finishRecording() {
+        stopRecording(finalizeFile = true)
+    }
+
+    /** Adds Gemini's 24 kHz PCM16 response to the 16 kHz mono session WAV. */
+    fun appendAssistantAudio(pcm24Khz: ByteArray) {
+        if (pcm24Khz.size < 2 || recordingFile == null) return
+        val sourceSamples = pcm24Khz.size / 2
+        val targetSamples = sourceSamples * SAMPLE_RATE / ASSISTANT_SAMPLE_RATE
+        val pcm16Khz = ByteArray(targetSamples * 2)
+        repeat(targetSamples) { targetIndex ->
+            val sourceIndex = targetIndex * ASSISTANT_SAMPLE_RATE / SAMPLE_RATE
+            val sourceOffset = sourceIndex * 2
+            val targetOffset = targetIndex * 2
+            pcm16Khz[targetOffset] = pcm24Khz[sourceOffset]
+            pcm16Khz[targetOffset + 1] = pcm24Khz[sourceOffset + 1]
+        }
+        appendPcmToRecording(pcm16Khz)
+    }
+
+    private fun appendPcmToRecording(pcm: ByteArray) = synchronized(recordingFileLock) {
+        try {
+            recordingFile?.write(pcm)
+            if (recordingFile != null) recordedBytes += pcm.size
+        } catch (_: Exception) {
+            // Keep the live conversation running if local recording fails mid-session.
+        }
+    }
+
+    private fun closeRecordingFile() = synchronized(recordingFileLock) {
+        val file = recordingFile ?: return@synchronized
+        recordingFile = null
+        try {
+            file.seek(0)
+            file.write(createWavHeader(recordedBytes, SAMPLE_RATE, 1, 16))
+        } catch (_: Exception) {
+            // A failed header update leaves an unusable recording but must not crash teardown.
+        } finally {
+            try {
+                file.close()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    private fun createWavHeader(
+        pcmBytes: Long,
+        sampleRate: Int,
+        channels: Int,
+        bitsPerSample: Int
+    ): ByteArray {
+        val byteRate = sampleRate * channels * bitsPerSample / 8
+        val blockAlign = channels * bitsPerSample / 8
+        return ByteArray(WAV_HEADER_SIZE).also { header ->
+            fun putAscii(offset: Int, value: String) {
+                value.forEachIndexed { index, char -> header[offset + index] = char.code.toByte() }
+            }
+            fun putIntLe(offset: Int, value: Long) {
+                repeat(4) { index -> header[offset + index] = (value shr (8 * index)).toByte() }
+            }
+            fun putShortLe(offset: Int, value: Int) {
+                repeat(2) { index -> header[offset + index] = (value shr (8 * index)).toByte() }
+            }
+
+            putAscii(0, "RIFF")
+            putIntLe(4, pcmBytes + 36)
+            putAscii(8, "WAVE")
+            putAscii(12, "fmt ")
+            putIntLe(16, 16)
+            putShortLe(20, 1)
+            putShortLe(22, channels)
+            putIntLe(24, sampleRate.toLong())
+            putIntLe(28, byteRate.toLong())
+            putShortLe(32, blockAlign)
+            putShortLe(34, bitsPerSample)
+            putAscii(36, "data")
+            putIntLe(40, pcmBytes)
+        }
+    }
+
+    private companion object {
+        const val WAV_HEADER_SIZE = 44
+        const val ASSISTANT_SAMPLE_RATE = 24000
     }
 }

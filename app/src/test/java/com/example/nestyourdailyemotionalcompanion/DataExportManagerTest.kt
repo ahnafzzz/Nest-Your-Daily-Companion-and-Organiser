@@ -1,6 +1,6 @@
 package com.example.nestyourdailyemotionalcompanion
 
-import com.example.nestyourdailyemotionalcompanion.data.local.entity.ChatLog
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationMessage
 import com.example.nestyourdailyemotionalcompanion.data.local.entity.EmotionRecord
 import com.example.nestyourdailyemotionalcompanion.data.local.entity.SurveyResponse
 import com.example.nestyourdailyemotionalcompanion.data.repository.DataExportManager
@@ -40,12 +40,13 @@ class DataExportManagerTest {
             )
         )
         val chatLogs = listOf(
-            ChatLog(
+            ConversationMessage(
                 id = 1,
                 userId = "test_user",
                 role = "user",
                 content = "Hello, I am feeling good",
-                timestamp = 1625097600000L
+                timestamp = 1625097600000L,
+                conversationId = "session_1"
             )
         )
 
@@ -88,12 +89,13 @@ class DataExportManagerTest {
             )
         )
         val chatLogs = listOf(
-            ChatLog(
+            ConversationMessage(
                 id = 1,
                 userId = "test_user",
                 role = "user",
                 content = "Hello, I am feeling good",
-                timestamp = 1625097600000L
+                timestamp = 1625097600000L,
+                conversationId = "session_1"
             )
         )
 

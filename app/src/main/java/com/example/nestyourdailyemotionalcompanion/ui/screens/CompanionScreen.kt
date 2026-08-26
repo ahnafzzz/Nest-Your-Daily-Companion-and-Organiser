@@ -1,17 +1,22 @@
 package com.example.nestyourdailyemotionalcompanion.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -27,6 +32,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.nestyourdailyemotionalcompanion.ui.viewmodel.CompanionViewModel
+import com.example.nestyourdailyemotionalcompanion.ui.viewmodel.CompanionState
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationRole
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
@@ -37,10 +44,15 @@ import kotlin.math.sin
 @Composable
 fun CompanionScreen(
     viewModel: CompanionViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isTextMode: Boolean = false
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val permissionState = rememberPermissionState(android.Manifest.permission.RECORD_AUDIO)
+
+    BackHandler {
+        if (!state.isFinalizing) viewModel.finalizeConversation(onBack)
+    }
     
     val orbitalColor by animateColorAsState(
         targetValue = when {
@@ -66,9 +78,8 @@ fun CompanionScreen(
                     title = { Text("Nest", fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
                         IconButton(onClick = {
-                            viewModel.analyzeConversationAndSaveRecord()
-                            onBack()
-                        }) {
+                            viewModel.finalizeConversation(onBack)
+                        }, enabled = !state.isFinalizing) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
                     },
@@ -91,10 +102,11 @@ fun CompanionScreen(
                 // State Indicator
                 Text(
                     text = when {
-                        state.isThinking -> "Analyzing emotions..."
+                        state.isFinalizing -> "Saving conversation..."
+                        state.isThinking -> if (isTextMode) "Nest is thinking..." else "Analyzing emotions..."
                         state.isSpeaking -> "Nest is speaking"
                         state.isListening -> "Listening to you..."
-                        else -> "Ready to listen"
+                        else -> if (isTextMode) "Ready to chat" else "Ready to listen"
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = orbitalColor,
@@ -111,37 +123,44 @@ fun CompanionScreen(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(48.dp))
+                Spacer(modifier = Modifier.height(if (isTextMode) 16.dp else 48.dp))
 
-                // Central Visualizer Area
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth(),
-                    contentAlignment = Alignment.Center
-                ) {
-                    OrbitalVisualizer(
-                        isListening = state.isListening,
-                        isThinking = state.isThinking,
-                        isSpeaking = state.isSpeaking,
-                        amplitude = state.rmsAmplitude,
-                        color = orbitalColor
+                if (isTextMode) {
+                    TextCompanionContent(
+                        state = state,
+                        onSend = viewModel::sendTextMessage,
+                        modifier = Modifier.weight(1f).fillMaxWidth()
                     )
-                }
+                } else {
+                    // Central Visualizer Area
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        OrbitalVisualizer(
+                            isListening = state.isListening,
+                            isThinking = state.isThinking,
+                            isSpeaking = state.isSpeaking,
+                            amplitude = state.rmsAmplitude,
+                            color = orbitalColor
+                        )
+                    }
 
-                // Waveform Visualizer (Only visible when listening or speaking)
-                if (state.isListening || state.isSpeaking) {
-                    WaveformVisualizer(
-                        amplitude = state.rmsAmplitude,
-                        color = orbitalColor
-                    )
-                    Spacer(modifier = Modifier.height(32.dp))
-                }
+                    // Waveform Visualizer (Only visible when listening or speaking)
+                    if (state.isListening || state.isSpeaking) {
+                        WaveformVisualizer(
+                            amplitude = state.rmsAmplitude,
+                            color = orbitalColor
+                        )
+                        Spacer(modifier = Modifier.height(32.dp))
+                    }
 
 
 
                 // Action Button
-                Button(
+                    Button(
                     onClick = { 
                         if (permissionState.status.isGranted) {
                             if (state.isListening) viewModel.stopListening() 
@@ -155,9 +174,10 @@ fun CompanionScreen(
                         .padding(bottom = 32.dp)
                         .height(64.dp),
                     shape = MaterialTheme.shapes.extraLarge,
-                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp),
+                    enabled = !state.isFinalizing
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                         val icon = if (!permissionState.status.isGranted) Icons.Default.Mic 
                                    else if (state.isListening) Icons.Default.Stop 
                                    else Icons.Default.Mic
@@ -173,8 +193,76 @@ fun CompanionScreen(
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextCompanionContent(
+    state: CompanionState,
+    onSend: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var input by rememberSaveable { mutableStateOf("") }
+
+    Column(modifier = modifier) {
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            contentPadding = PaddingValues(vertical = 8.dp)
+        ) {
+            items(state.textMessages) { message ->
+                val isUser = message.role == ConversationRole.USER
+                Box(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
+                ) {
+                    Surface(
+                        color = if (isUser) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.secondaryContainer,
+                        shape = MaterialTheme.shapes.large
+                    ) {
+                        Text(
+                            message.content,
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                            color = if (isUser) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    }
+                }
+            }
+            if (state.isThinking) {
+                item { CircularProgressIndicator(modifier = Modifier.size(24.dp)) }
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = { input = it },
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Message Nest") },
+                enabled = !state.isThinking && !state.isFinalizing,
+                maxLines = 4
+            )
+            IconButton(
+                onClick = {
+                    val message = input.trim()
+                    if (message.isNotEmpty()) {
+                        input = ""
+                        onSend(message)
+                    }
+                },
+                enabled = input.isNotBlank() && !state.isThinking && !state.isFinalizing
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
             }
         }
     }

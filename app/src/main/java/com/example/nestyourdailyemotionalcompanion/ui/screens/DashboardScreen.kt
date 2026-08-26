@@ -24,6 +24,8 @@ fun DashboardScreen(
     viewModel: DashboardViewModel,
     onStartSurvey: () -> Unit,
     onTalkToAI: () -> Unit,
+    onTextChat: () -> Unit,
+    onBrainDump: () -> Unit,
     onNavigateToConversations: () -> Unit
 ) {
     val records by viewModel.emotionRecords.collectAsStateWithLifecycle()
@@ -110,7 +112,7 @@ fun DashboardScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                     if (records.isNotEmpty()) {
                         WellnessLineChart(
-                            data = records.takeLast(7).map { it.mood },
+                            data = records.take(7).reversed().map { it.mood },
                             label = "Last 7 entries",
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -129,7 +131,7 @@ fun DashboardScreen(
                     Spacer(modifier = Modifier.height(16.dp))
                     if (records.isNotEmpty()) {
                         WellnessLineChart(
-                            data = records.takeLast(7).map { it.stress },
+                            data = records.take(7).reversed().map { it.stress },
                             label = "Last 7 entries",
                             color = MaterialTheme.colorScheme.error
                         )
@@ -157,6 +159,22 @@ fun DashboardScreen(
                 ) {
                     Text("Chat with AI", fontWeight = FontWeight.Bold)
                 }
+            }
+
+            Button(
+                onClick = onTextChat,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Text("Text with Nest", fontWeight = FontWeight.Bold)
+            }
+
+            OutlinedButton(
+                onClick = onBrainDump,
+                modifier = Modifier.fillMaxWidth().height(56.dp),
+                shape = MaterialTheme.shapes.large
+            ) {
+                Text("Brain Dump", fontWeight = FontWeight.Bold)
             }
 
             Button(

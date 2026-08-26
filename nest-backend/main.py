@@ -2,12 +2,21 @@ from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
 from sqlmodel import Session
+from starlette.concurrency import run_in_threadpool
 
 from database import create_db_and_tables, get_session
-from models import HealthResponse, HelloResponse, NestMessageRequest, NestMessageResponse
+from models import (
+    BrainDumpRequest,
+    BrainDumpResponse,
+    HealthResponse,
+    HelloResponse,
+    NestMessageRequest,
+    NestMessageResponse,
+)
 from services.companion import CompanionService, CompanionUnavailable
 from services.emotion import EmotionService
 from services.orchestrator import NestOrchestrator
+from services.organizer import OrganizerInvalidOutput, OrganizerService, OrganizerUnavailable
 
 
 @asynccontextmanager
@@ -19,10 +28,12 @@ async def lifespan(_: FastAPI):
 def create_app(
     companion_service: CompanionService | None = None,
     emotion_service: EmotionService | None = None,
+    organizer_service: OrganizerService | None = None,
 ) -> FastAPI:
     application = FastAPI(title="Nest Backend", version="1.0.0", lifespan=lifespan)
     application.state.companion_service = companion_service or CompanionService()
     application.state.emotion_service = emotion_service or EmotionService()
+    application.state.organizer_service = organizer_service or OrganizerService()
 
     @application.get("/api/v1/health", response_model=HealthResponse)
     async def get_health():
@@ -47,6 +58,24 @@ def create_app(
             raise HTTPException(
                 status_code=503,
                 detail={"code": "COMPANION_UNAVAILABLE", "message": str(exc)},
+            ) from exc
+
+    @application.post("/api/v1/nest/brain-dump", response_model=BrainDumpResponse)
+    async def post_brain_dump(payload: BrainDumpRequest):
+        try:
+            return await run_in_threadpool(
+                application.state.organizer_service.organize,
+                payload.source_text,
+            )
+        except OrganizerUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail={"code": "ORGANIZER_UNAVAILABLE", "message": str(exc)},
+            ) from exc
+        except OrganizerInvalidOutput as exc:
+            raise HTTPException(
+                status_code=502,
+                detail={"code": "ORGANIZER_INVALID_OUTPUT", "message": str(exc)},
             ) from exc
 
     return application

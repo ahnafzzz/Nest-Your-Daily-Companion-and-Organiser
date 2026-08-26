@@ -6,243 +6,328 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.nestyourdailyemotionalcompanion.BuildConfig
 import com.example.nestyourdailyemotionalcompanion.audio.AudioManager
-import com.example.nestyourdailyemotionalcompanion.data.local.entity.ChatLog
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.Conversation
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationMessage
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationRole
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationType
 import com.example.nestyourdailyemotionalcompanion.data.local.entity.EmotionRecord
 import com.example.nestyourdailyemotionalcompanion.data.remote.GeminiLiveClient
+import com.example.nestyourdailyemotionalcompanion.data.remote.TranscriptAccumulator
 import com.example.nestyourdailyemotionalcompanion.domain.repository.AuthRepository
+import com.example.nestyourdailyemotionalcompanion.domain.repository.NestRepository
 import com.example.nestyourdailyemotionalcompanion.domain.repository.WellnessRepository
 import com.google.ai.client.generativeai.GenerativeModel
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 data class CompanionState(
     val isListening: Boolean = false,
     val isSpeaking: Boolean = false,
     val isThinking: Boolean = false,
     val isAnalyzing: Boolean = false,
+    val isFinalizing: Boolean = false,
     val lastUserText: String = "",
     val lastAiText: String = "",
     val error: String? = null,
     val rmsAmplitude: Float = 0f,
     val analysisResult: EmotionRecord? = null,
-    val analysisSummary: String? = null
+    val analysisSummary: String? = null,
+    val textMessages: List<ConversationMessage> = emptyList()
 )
 
 class CompanionViewModel(
     application: Application,
     private val repository: WellnessRepository,
-    private val authRepository: AuthRepository
+    private val authRepository: AuthRepository,
+    private val nestRepository: NestRepository,
+    private val conversationType: String = ConversationType.VOICE
 ) : AndroidViewModel(application) {
 
-    private val sessionId = java.util.UUID.randomUUID().toString()
+    val conversationId: String = UUID.randomUUID().toString()
+    private val startedAt = System.currentTimeMillis()
+    private val userTranscript = TranscriptAccumulator()
+    private val assistantTranscript = TranscriptAccumulator()
+    private val transcriptMutex = Mutex()
+    private val sessionMessages = mutableListOf<String>()
+    private val finalizationStarted = AtomicBoolean(false)
+    private val textSendInProgress = AtomicBoolean(false)
+    private var turnCompleteSignal: CompletableDeferred<Unit>? = null
+    private var firstUserUtterance: String? = null
+
+    private val recordingFile = File(
+        application.filesDir,
+        "conversations/$conversationId.wav"
+    )
 
     private val _uiState = MutableStateFlow(CompanionState())
     val uiState: StateFlow<CompanionState> = _uiState.asStateFlow()
 
     private val audioManager: AudioManager = AudioManager(
-        onAudioChunkCaptured = { base64 ->
-            geminiClient.sendAudio(base64)
-        },
-        onRmsChanged = { rms ->
-            _uiState.value = _uiState.value.copy(rmsAmplitude = rms)
-        }
+        onAudioChunkCaptured = { base64 -> geminiClient?.sendAudio(base64) },
+        onRmsChanged = { rms -> _uiState.value = _uiState.value.copy(rmsAmplitude = rms) }
     )
 
-    private val sessionMessages = mutableListOf<String>()
-
-    private val geminiClient: GeminiLiveClient = GeminiLiveClient(
+    private val geminiClient: GeminiLiveClient? = if (conversationType == ConversationType.VOICE) GeminiLiveClient(
         apiKey = BuildConfig.GEMINI_API_KEY,
         onAudioReceived = { pcmData ->
+            audioManager.appendAssistantAudio(pcmData)
             _uiState.value = _uiState.value.copy(isSpeaking = true, isThinking = false)
-            // Audio playback is handled by GeminiLiveClient's internal AudioTrack playback loop
         },
         onTextReceived = { text ->
-            _uiState.value = _uiState.value.copy(lastAiText = text, isThinking = false)
-            saveMessage("model", text)
+            val accumulated = assistantTranscript.append(text)
+            _uiState.value = _uiState.value.copy(lastAiText = accumulated, isThinking = false)
         },
         onUserTextReceived = { text ->
-            _uiState.value = _uiState.value.copy(lastUserText = text, isThinking = true)
-            saveMessage("user", text)
+            val accumulated = userTranscript.append(text)
+            _uiState.value = _uiState.value.copy(lastUserText = accumulated, isThinking = true)
         },
         onTurnComplete = {
-            _uiState.value = _uiState.value.copy(isSpeaking = false, isThinking = false)
+            viewModelScope.launch {
+                persistPendingTranscripts()
+                _uiState.value = _uiState.value.copy(isSpeaking = false, isThinking = false)
+                turnCompleteSignal?.complete(Unit)
+            }
         },
         onError = { error ->
             _uiState.value = _uiState.value.copy(error = error, isListening = false, isThinking = false)
+            turnCompleteSignal?.complete(Unit)
         }
-    )
+    ) else null
+
+    private val conversationCreation = viewModelScope.async(Dispatchers.IO) {
+        val userId = authRepository.currentUserUid ?: return@async false
+        repository.saveConversation(
+            Conversation(
+                id = conversationId,
+                userId = userId,
+                title = if (conversationType == ConversationType.VOICE) "Voice conversation" else "Text conversation",
+                type = conversationType,
+                startedAt = startedAt
+            )
+        )
+        true
+    }
 
     init {
-        geminiClient.connect()
-        // Audio playback is handled by GeminiLiveClient's internal AudioTrack playback loop
+        geminiClient?.connect()
     }
 
     fun startListening() {
-        if (_uiState.value.isListening) return
+        if (_uiState.value.isListening || _uiState.value.isFinalizing) return
         _uiState.value = _uiState.value.copy(isSpeaking = false, error = null)
-        if (audioManager.startRecording()) {
+        val file = if (conversationType == ConversationType.VOICE) recordingFile else null
+        if (audioManager.startRecording(file)) {
+            turnCompleteSignal = CompletableDeferred()
             _uiState.value = _uiState.value.copy(isListening = true)
         } else {
             _uiState.value = _uiState.value.copy(
                 isListening = false,
-                error = "Microphone could not be started"
+                error = "Microphone or local recording could not be started"
             )
         }
     }
 
     fun stopListening() {
+        if (!_uiState.value.isListening) return
         _uiState.value = _uiState.value.copy(isListening = false, isSpeaking = false, isThinking = true)
         audioManager.stopRecording()
-        geminiClient.sendAudioStreamEnd()
-        // Gemini Live handles turn completion via voice activity detection, so we avoid
-        // sending an empty turnComplete message that can be rejected by the server.
+        geminiClient?.sendAudioStreamEnd()
     }
 
-    private fun saveMessage(role: String, content: String) {
-        val userId = authRepository.currentUserUid ?: return
-        synchronized(sessionMessages) {
-            sessionMessages.add(if (role == "user") "User: $content" else "Nest: $content")
-        }
+    fun sendTextMessage(text: String) {
+        if (conversationType != ConversationType.TEXT || text.isBlank() || _uiState.value.isFinalizing) return
+        if (!textSendInProgress.compareAndSet(false, true)) return
+        val clean = text.trim()
         viewModelScope.launch {
-            repository.saveChatLog(ChatLog(userId = userId, role = role, content = content, sessionId = sessionId))
-        }
-    }
-
-    private val applicationScope = kotlinx.coroutines.CoroutineScope(
-        kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO
-    )
-
-    fun analyzeConversationAndSaveRecord(onNoConversation: (() -> Unit)? = null) {
-        // If no valid user session exists or the conversation log is empty,
-        // invoke the optional callback and skip analysis.
-        // This prevents unnecessary API calls during silent teardown or when
-        // the user navigates away without speaking.
-        val userId = authRepository.currentUserUid ?: run {
-            onNoConversation?.invoke()
-            return
-        }
-        val conversationText = synchronized(sessionMessages) {
-            sessionMessages.joinToString("\n").also { sessionMessages.clear() }
-        }
-        if (conversationText.isBlank()) {
-            onNoConversation?.invoke()
-            return
-        }
-
-        _uiState.value = _uiState.value.copy(isAnalyzing = true)
-        applicationScope.launch {
             try {
-                val apiKey = BuildConfig.GEMINI_API_KEY
-                if (apiKey.isBlank()) {
-                    _uiState.value = _uiState.value.copy(isAnalyzing = false)
-                    onNoConversation?.invoke()
-                    return@launch
-                }
-
-                val generativeModel = GenerativeModel(
-                    modelName = "gemini-1.5-flash",
-                    apiKey = apiKey
-                )
-
-                val prompt = """
-                    You are an emotional analysis assistant for the Nest wellness app.
-                    Analyze the following conversation between the User and Nest (an empathetic companion).
-                    
-                    Based on the user's statements, perform two tasks:
-                    1. Extract the following 9 wellness metrics on a scale of 1 to 10 (where 1 is lowest/poorest and 10 is highest/best):
-                       - stress
-                       - anxiety
-                       - mood
-                       - hope
-                       - confidence
-                       - energy
-                       - productivity
-                       - sleep
-                       - social
-                       If the conversation does not contain enough information to judge a metric, assign a neutral score of 5.
-                    2. Write a short, empathetic summary (2-3 sentences) reflecting on the user's emotional state, offering gentle support or validation.
-                    
-                    Respond ONLY with a valid raw JSON object matching this structure (no markdown formatting, no other text):
-                    {
-                      "metrics": {
-                        "stress": Int,
-                        "anxiety": Int,
-                        "mood": Int,
-                        "hope": Int,
-                        "confidence": Int,
-                        "energy": Int,
-                        "productivity": Int,
-                        "sleep": Int,
-                        "social": Int
-                      },
-                      "summary": "Empathetic summary text..."
-                    }
-
-                    Conversation:
-                    $conversationText
-                """.trimIndent()
-
-                val response = generativeModel.generateContent(prompt)
-                val responseText = response.text?.trim() ?: run {
-                    _uiState.value = _uiState.value.copy(isAnalyzing = false)
-                    onNoConversation?.invoke()
-                    return@launch
-                }
-
-                // Clean response if markdown blocks are included
-                val cleanedJson = responseText.replace("```json", "").replace("```", "").trim()
-                val rootJson = org.json.JSONObject(cleanedJson)
-                val metricsJson = rootJson.getJSONObject("metrics")
-                val summaryText = rootJson.optString("summary", "")
-
-                val record = EmotionRecord(
-                    userId = userId,
-                    stress = metricsJson.optInt("stress", 5),
-                    anxiety = metricsJson.optInt("anxiety", 5),
-                    mood = metricsJson.optInt("mood", 5),
-                    hope = metricsJson.optInt("hope", 5),
-                    confidence = metricsJson.optInt("confidence", 5),
-                    energy = metricsJson.optInt("energy", 5),
-                    productivity = metricsJson.optInt("productivity", 5),
-                    sleep = metricsJson.optInt("sleep", 5),
-                    social = metricsJson.optInt("social", 5),
-                    sessionId = sessionId
-                )
-
-                repository.saveEmotionRecord(record)
-                Log.d("CompanionViewModel", "Successfully extracted and saved wellness data from conversation: $record")
-
+                _uiState.value = _uiState.value.copy(isThinking = true, error = null)
+                persistMessage(ConversationRole.USER, clean)
                 _uiState.value = _uiState.value.copy(
-                    analysisResult = record,
-                    analysisSummary = summaryText,
-                    isAnalyzing = false
+                    textMessages = _uiState.value.textMessages + ConversationMessage(
+                        userId = authRepository.currentUserUid.orEmpty(),
+                        conversationId = conversationId,
+                        role = ConversationRole.USER,
+                        content = clean
+                    )
                 )
-            } catch (e: Exception) {
-                Log.e("CompanionViewModel", "Error analyzing conversation: ${e.message}", e)
-                _uiState.value = _uiState.value.copy(isAnalyzing = false)
-                onNoConversation?.invoke()
+
+                val response = nestRepository.sendMessage(conversationId, clean).getOrThrow()
+                check(response.conversationId == conversationId) {
+                    "Backend returned a different conversation ID"
+                }
+                val reply = response.message.content.trim()
+                check(reply.isNotEmpty()) { "Backend returned an empty assistant message" }
+                persistMessage(ConversationRole.ASSISTANT, reply)
+                _uiState.value = _uiState.value.copy(
+                    lastAiText = reply,
+                    textMessages = _uiState.value.textMessages + ConversationMessage(
+                        userId = authRepository.currentUserUid.orEmpty(),
+                        conversationId = conversationId,
+                        role = ConversationRole.ASSISTANT,
+                        content = reply
+                    )
+                )
+            } catch (error: Exception) {
+                _uiState.value = _uiState.value.copy(
+                    error = when {
+                        error is retrofit2.HttpException && error.code() == 503 ->
+                            "Nest's local model is not available. Your message was saved."
+                        error is IOException ->
+                            "Cannot reach the local Nest backend. Your message was saved."
+                        else -> "Nest could not reply right now. Your message was saved."
+                    }
+                )
+            } finally {
+                textSendInProgress.set(false)
+                _uiState.value = _uiState.value.copy(isThinking = false)
             }
         }
     }
 
-    fun clearAnalysis() {
-        _uiState.value = _uiState.value.copy(
-            analysisResult = null,
-            analysisSummary = null,
-            isAnalyzing = false
-        )
+    fun finalizeConversation(onComplete: () -> Unit) {
+        if (!finalizationStarted.compareAndSet(false, true)) return
+        viewModelScope.launch {
+            try {
+                val wasListening = _uiState.value.isListening
+                _uiState.value = _uiState.value.copy(isFinalizing = true, isListening = false)
+                if (wasListening) {
+                    audioManager.stopRecording()
+                    geminiClient?.sendAudioStreamEnd()
+                }
+                // turnComplete is Gemini's finality boundary. On exit, wait briefly for it and
+                // then drain once as a fallback if the connection never sends the boundary.
+                withTimeoutOrNull(2_500) { turnCompleteSignal?.await() }
+                persistPendingTranscripts()
+                audioManager.finishRecording()
+                geminiClient?.disconnect()
+
+                val endedAt = System.currentTimeMillis()
+                val transcript = synchronized(sessionMessages) { sessionMessages.joinToString("\n") }
+                val analysis = if (conversationType == ConversationType.VOICE) {
+                    withTimeoutOrNull(15_000) { analyzeTranscript(transcript) }
+                } else null
+                val fallbackSummary = transcript.lineSequence().firstOrNull()?.take(140)
+                val title = firstUserUtterance
+                    ?.replace(Regex("\\s+"), " ")
+                    ?.trim()
+                    ?.take(48)
+                    ?.ifBlank { null }
+
+                if (conversationCreation.await()) {
+                    repository.getConversationById(conversationId)?.let { existing ->
+                        repository.updateConversation(
+                            existing.copy(
+                                title = title ?: existing.title,
+                                endedAt = endedAt,
+                                duration = endedAt - startedAt,
+                                audioUri = recordingFile.takeIf { it.exists() && it.length() > 44 }?.absolutePath,
+                                summary = analysis?.second?.ifBlank { null } ?: fallbackSummary
+                            )
+                        )
+                    }
+                }
+
+                _uiState.value = _uiState.value.copy(
+                    analysisResult = analysis?.first,
+                    analysisSummary = analysis?.second
+                )
+            } catch (e: Exception) {
+                Log.e("CompanionViewModel", "Conversation finalization failed", e)
+            } finally {
+                audioManager.finishRecording()
+                geminiClient?.disconnect()
+                _uiState.value = _uiState.value.copy(isFinalizing = false, isAnalyzing = false)
+                onComplete()
+            }
+        }
     }
 
-    // Ensure conversation analysis and persistence happen when the ViewModel is destroyed.
-    // This covers both explicit back navigation and any other lifecycle teardown where the companion
-    // session is no longer active.
+    private suspend fun persistPendingTranscripts() = transcriptMutex.withLock {
+        persistMessage(ConversationRole.USER, userTranscript.drain())
+        persistMessage(ConversationRole.ASSISTANT, assistantTranscript.drain())
+    }
+
+    private suspend fun persistMessage(role: String, content: String) {
+        val clean = content.trim()
+        val userId = authRepository.currentUserUid ?: return
+        if (clean.isEmpty()) return
+        conversationCreation.await()
+        repository.saveChatLog(
+            ConversationMessage(
+                userId = userId,
+                conversationId = conversationId,
+                role = role,
+                content = clean
+            )
+        )
+        synchronized(sessionMessages) {
+            sessionMessages += if (role == ConversationRole.USER) "User: $clean" else "Nest: $clean"
+        }
+        if (role == ConversationRole.USER && firstUserUtterance == null) firstUserUtterance = clean
+    }
+
+    private suspend fun analyzeTranscript(transcript: String): Pair<EmotionRecord, String>? {
+        val userId = authRepository.currentUserUid ?: return null
+        if (transcript.isBlank() || BuildConfig.GEMINI_API_KEY.isBlank()) return null
+        _uiState.value = _uiState.value.copy(isAnalyzing = true)
+        return withContext(Dispatchers.IO) {
+            try {
+                val model = GenerativeModel("gemini-1.5-flash", BuildConfig.GEMINI_API_KEY)
+                val response = model.generateContent(
+                    """
+                    Analyze this emotional-wellness conversation. Return only raw JSON with
+                    {"metrics":{"stress":Int,"anxiety":Int,"mood":Int,"hope":Int,
+                    "confidence":Int,"energy":Int,"productivity":Int,"sleep":Int,"social":Int},
+                    "summary":"A short empathetic 2-3 sentence summary"}.
+                    Use scores 1-10 and use 5 when evidence is unavailable.
+
+                    Conversation:
+                    $transcript
+                    """.trimIndent()
+                )
+                val raw = response.text?.replace("```json", "")?.replace("```", "")?.trim()
+                    ?: return@withContext null
+                val root = org.json.JSONObject(raw)
+                val metrics = root.getJSONObject("metrics")
+                val record = EmotionRecord(
+                    userId = userId,
+                    stress = metrics.optInt("stress", 5).coerceIn(1, 10),
+                    anxiety = metrics.optInt("anxiety", 5).coerceIn(1, 10),
+                    mood = metrics.optInt("mood", 5).coerceIn(1, 10),
+                    hope = metrics.optInt("hope", 5).coerceIn(1, 10),
+                    confidence = metrics.optInt("confidence", 5).coerceIn(1, 10),
+                    energy = metrics.optInt("energy", 5).coerceIn(1, 10),
+                    productivity = metrics.optInt("productivity", 5).coerceIn(1, 10),
+                    sleep = metrics.optInt("sleep", 5).coerceIn(1, 10),
+                    social = metrics.optInt("social", 5).coerceIn(1, 10),
+                    sessionId = conversationId
+                )
+                repository.saveEmotionRecord(record)
+                record to root.optString("summary", "")
+            } catch (e: Exception) {
+                Log.e("CompanionViewModel", "Conversation analysis failed", e)
+                null
+            }
+        }
+    }
+
     override fun onCleared() {
-        super.onCleared()
-        analyzeConversationAndSaveRecord(null)
+        // Explicit finalizeConversation is the persistence path. Teardown only releases resources.
         audioManager.release()
-        geminiClient.disconnect()
+        geminiClient?.disconnect()
+        super.onCleared()
     }
 }

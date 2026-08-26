@@ -1,11 +1,21 @@
 package com.example.nestyourdailyemotionalcompanion.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import android.media.MediaPlayer
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,19 +23,38 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Chat
 import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.nestyourdailyemotionalcompanion.data.local.entity.ChatLog
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.Conversation
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationMessage
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationRole
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationType
 import com.example.nestyourdailyemotionalcompanion.ui.viewmodel.DashboardViewModel
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -36,229 +65,225 @@ fun ConversationsScreen(
     viewModel: DashboardViewModel,
     onBack: () -> Unit
 ) {
-    val chatLogs by viewModel.chatLogs.collectAsStateWithLifecycle()
-    var selectedSessionId by remember { mutableStateOf<String?>(null) }
+    val conversations by viewModel.conversations.collectAsStateWithLifecycle()
+    val messages by viewModel.selectedConversationMessages.collectAsStateWithLifecycle()
+    var selectedId by remember { mutableStateOf<String?>(null) }
+    val selected = conversations.firstOrNull { it.id == selectedId }
 
-    // Group chat logs by sessionId
-    val groupedConversations = remember(chatLogs) {
-        chatLogs.groupBy { it.sessionId }
-            .filter { it.key.isNotEmpty() } // Filter out any empty session IDs
-            .map { (sessionId, logs) ->
-                val sortedLogs = logs.sortedBy { it.timestamp }
-                val latestTimestamp = sortedLogs.lastOrNull()?.timestamp ?: 0L
-                ConversationSession(sessionId, sortedLogs, latestTimestamp)
-            }
-            .sortedByDescending { it.latestTimestamp }
+    fun closeDetailOrScreen() {
+        if (selectedId != null) {
+            selectedId = null
+            viewModel.selectConversation(null)
+        } else {
+            onBack()
+        }
     }
 
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
-                title = { 
-                    Text(
-                        text = if (selectedSessionId == null) "Conversations" else "Chat Details",
-                        fontWeight = FontWeight.SemiBold
-                    ) 
-                },
+                title = { Text(if (selected == null) "Conversations" else "Chat Details") },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        if (selectedSessionId != null) {
-                            selectedSessionId = null
-                        } else {
-                            onBack()
-                        }
-                    }) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Back"
-                        )
+                    IconButton(onClick = ::closeDetailOrScreen) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
-                },
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface
-                )
+                }
             )
         }
     ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .background(MaterialTheme.colorScheme.surface)
-        ) {
-            if (selectedSessionId == null) {
-                // List View
-                if (groupedConversations.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.Chat,
-                                contentDescription = null,
-                                modifier = Modifier.size(64.dp),
-                                tint = MaterialTheme.colorScheme.outline
-                            )
-                            Text(
-                                text = "No conversations yet.",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                        }
+        Box(Modifier.fillMaxSize().padding(padding)) {
+            if (selected == null) {
+                ConversationList(
+                    conversations = conversations,
+                    onSelect = {
+                        selectedId = it.id
+                        viewModel.selectConversation(it.id)
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        items(groupedConversations) { session ->
-                            ConversationSessionCard(
-                                session = session,
-                                onClick = { selectedSessionId = session.sessionId }
-                            )
-                        }
-                    }
-                }
+                )
             } else {
-                // Detail View
-                val activeSession = groupedConversations.find { it.sessionId == selectedSessionId }
-                if (activeSession != null) {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        item {
-                            Text(
-                                text = formatTimestamp(activeSession.latestTimestamp),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.outline,
-                                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                            )
-                        }
-                        items(activeSession.logs) { log ->
-                            ChatBubble(log = log)
-                        }
-                    }
-                }
+                ConversationDetail(conversation = selected, messages = messages)
             }
         }
     }
 }
 
 @Composable
-fun ConversationSessionCard(
-    session: ConversationSession,
-    onClick: () -> Unit
+private fun ConversationList(
+    conversations: List<Conversation>,
+    onSelect: (Conversation) -> Unit
 ) {
+    if (conversations.isEmpty()) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Icon(
+                    Icons.AutoMirrored.Filled.Chat,
+                    contentDescription = null,
+                    modifier = Modifier.size(64.dp),
+                    tint = MaterialTheme.colorScheme.outline
+                )
+                Text("No conversations yet.", color = MaterialTheme.colorScheme.outline)
+            }
+        }
+        return
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        items(conversations, key = { it.id }) { conversation ->
+            ConversationCard(conversation = conversation, onClick = { onSelect(conversation) })
+        }
+    }
+}
+
+@Composable
+private fun ConversationCard(conversation: Conversation, onClick: () -> Unit) {
     Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
         colors = CardDefaults.cardColors(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
         )
     ) {
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.primaryContainer),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.Chat,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.size(20.dp)
+                    if (conversation.type == ConversationType.VOICE) Icons.Default.Mic
+                    else Icons.AutoMirrored.Filled.Chat,
+                    contentDescription = conversation.type
                 )
             }
-            Spacer(modifier = Modifier.width(16.dp))
-            Column(
-                modifier = Modifier.weight(1f)
-            ) {
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
                 Text(
-                    text = formatTimestamp(session.latestTimestamp),
+                    conversation.title,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                val snippet = session.logs.firstOrNull { it.role == "user" }?.content
-                    ?: session.logs.firstOrNull()?.content ?: "No message text"
-                Text(
-                    text = snippet,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                Text(
+                    "${formatTimestamp(conversation.startedAt)} · ${formatDuration(conversation.duration)} · ${conversation.type}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.outline
+                )
+                conversation.summary?.let {
+                    Text(
+                        it,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
-            Icon(
-                imageVector = Icons.Default.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.outline
-            )
+            Icon(Icons.Default.ChevronRight, contentDescription = null)
         }
     }
 }
 
 @Composable
-fun ChatBubble(log: ChatLog) {
-    val isUser = log.role == "user"
-    val alignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
-    val bubbleColor = if (isUser) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer
-    val textColor = if (isUser) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer
-    val bubbleShape = if (isUser) {
-        RoundedCornerShape(16.dp, 16.dp, 0.dp, 16.dp)
-    } else {
-        RoundedCornerShape(16.dp, 16.dp, 16.dp, 0.dp)
-    }
-
-    Box(
-        modifier = Modifier.fillMaxWidth(),
-        contentAlignment = alignment
+private fun ConversationDetail(
+    conversation: Conversation,
+    messages: List<ConversationMessage>
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(
-            modifier = Modifier.widthIn(max = 280.dp),
-            horizontalAlignment = if (isUser) Alignment.End else Alignment.Start
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(bubbleShape)
-                    .background(bubbleColor)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
+        item {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                Text(conversation.title, style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = log.content,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = textColor
+                    "${formatTimestamp(conversation.startedAt)} · ${formatDuration(conversation.duration)} · ${conversation.type}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.outline
                 )
+                if (conversation.audioUri != null) RecordingPlayback(conversation.audioUri)
+                conversation.summary?.let { Text(it, modifier = Modifier.padding(top = 8.dp)) }
             }
         }
+        items(messages, key = { it.id }) { ChatBubble(it) }
     }
 }
 
-data class ConversationSession(
-    val sessionId: String,
-    val logs: List<ChatLog>,
-    val latestTimestamp: Long
-)
+@Composable
+private fun RecordingPlayback(audioUri: String) {
+    val context = LocalContext.current
+    var player by remember(audioUri) { mutableStateOf<MediaPlayer?>(null) }
+    var isPlaying by remember(audioUri) { mutableStateOf(false) }
 
-fun formatTimestamp(timestamp: Long): String {
-    val sdf = SimpleDateFormat("MMM dd, yyyy - hh:mm a", Locale.getDefault())
-    return sdf.format(Date(timestamp))
+    DisposableEffect(audioUri) {
+        onDispose {
+            player?.release()
+            player = null
+        }
+    }
+
+    IconButton(onClick = {
+        val active = player
+        if (active?.isPlaying == true) {
+            active.pause()
+            isPlaying = false
+        } else {
+            runCatching {
+                val prepared = active ?: MediaPlayer().also { mediaPlayer ->
+                    if (audioUri.contains("://")) mediaPlayer.setDataSource(context, Uri.parse(audioUri))
+                    else mediaPlayer.setDataSource(File(audioUri).absolutePath)
+                    mediaPlayer.prepare()
+                    mediaPlayer.setOnCompletionListener { isPlaying = false }
+                    player = mediaPlayer
+                }
+                prepared.start()
+                isPlaying = true
+            }.onFailure {
+                player?.release()
+                player = null
+                isPlaying = false
+            }
+        }
+    }) {
+        Icon(
+            if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+            contentDescription = if (isPlaying) "Pause recording" else "Play recording"
+        )
+    }
 }
+
+@Composable
+private fun ChatBubble(log: ConversationMessage) {
+    val isUser = log.role.equals(ConversationRole.USER, ignoreCase = true)
+    Box(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
+    ) {
+        Text(
+            text = log.content,
+            modifier = Modifier.widthIn(max = 280.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    if (isUser) MaterialTheme.colorScheme.primary
+                    else MaterialTheme.colorScheme.secondaryContainer
+                )
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            color = if (isUser) MaterialTheme.colorScheme.onPrimary
+            else MaterialTheme.colorScheme.onSecondaryContainer
+        )
+    }
+}
+
+private fun formatDuration(durationMs: Long): String {
+    val totalSeconds = durationMs / 1_000
+    return "%d:%02d".format(totalSeconds / 60, totalSeconds % 60)
+}
+
+private fun formatTimestamp(timestamp: Long): String =
+    SimpleDateFormat("MMM dd, yyyy - hh:mm a", Locale.getDefault()).format(Date(timestamp))

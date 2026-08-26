@@ -15,6 +15,12 @@ sealed interface Destination : NavKey {
     data object AICompanion : Destination
 
     @Serializable
+    data object TextCompanion : Destination
+
+    @Serializable
+    data object BrainDump : Destination
+
+    @Serializable
     data object Conversations : Destination
 
     @Serializable

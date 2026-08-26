@@ -15,6 +15,9 @@ import androidx.navigation3.ui.NavDisplay
 import com.example.nestyourdailyemotionalcompanion.data.local.NestDatabase
 import com.example.nestyourdailyemotionalcompanion.data.repository.AuthRepositoryImpl
 import com.example.nestyourdailyemotionalcompanion.data.repository.WellnessRepositoryImpl
+import com.example.nestyourdailyemotionalcompanion.data.repository.NestRepositoryImpl
+import com.example.nestyourdailyemotionalcompanion.data.remote.RetrofitClient
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationType
 import com.example.nestyourdailyemotionalcompanion.ui.navigation.Destination
 import com.example.nestyourdailyemotionalcompanion.ui.screens.*
 import com.example.nestyourdailyemotionalcompanion.ui.theme.NestYourDailyEmotionalCompanionTheme
@@ -36,6 +39,7 @@ class MainActivity : ComponentActivity() {
         val database = NestDatabase.getDatabase(applicationContext)
         val repository = WellnessRepositoryImpl(database.wellnessDao())
         val authRepository = AuthRepositoryImpl()
+        val nestRepository = NestRepositoryImpl(RetrofitClient.nestApi)
         
         val surveyViewModel = SurveyViewModel(repository, authRepository)
         val dashboardViewModel = DashboardViewModel(repository, authRepository)
@@ -108,6 +112,8 @@ class MainActivity : ComponentActivity() {
                                     backStack.add(Destination.Survey)
                                 },
                                 onTalkToAI = { backStack.add(Destination.AICompanion) },
+                                onTextChat = { backStack.add(Destination.TextCompanion) },
+                                onBrainDump = { backStack.add(Destination.BrainDump) },
                                 onNavigateToConversations = { backStack.add(Destination.Conversations) }
                             )
                         }
@@ -119,10 +125,35 @@ class MainActivity : ComponentActivity() {
                         }
                         entry<Destination.AICompanion> {
                             val localCompanionViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
-                                CompanionViewModel(application, repository, authRepository)
+                                CompanionViewModel(application, repository, authRepository, nestRepository)
                             }
                             CompanionScreen(
                                 viewModel = localCompanionViewModel,
+                                onBack = { backStack.removeLastOrNull() }
+                            )
+                        }
+                        entry<Destination.TextCompanion> {
+                            val localCompanionViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
+                                CompanionViewModel(
+                                    application,
+                                    repository,
+                                    authRepository,
+                                    nestRepository,
+                                    ConversationType.TEXT
+                                )
+                            }
+                            CompanionScreen(
+                                viewModel = localCompanionViewModel,
+                                onBack = { backStack.removeLastOrNull() },
+                                isTextMode = true
+                            )
+                        }
+                        entry<Destination.BrainDump> {
+                            val brainDumpViewModel = androidx.lifecycle.viewmodel.compose.viewModel {
+                                BrainDumpViewModel(repository, authRepository, nestRepository)
+                            }
+                            BrainDumpScreen(
+                                viewModel = brainDumpViewModel,
                                 onBack = { backStack.removeLastOrNull() }
                             )
                         }

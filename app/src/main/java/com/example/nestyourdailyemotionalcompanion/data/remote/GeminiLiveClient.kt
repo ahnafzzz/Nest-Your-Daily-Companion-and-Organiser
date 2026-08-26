@@ -337,6 +337,20 @@ class GeminiLiveClient(
         sendAudioStreamEndInternal()
     }
 
+    fun sendText(text: String) {
+        if (!setupCompleted) {
+            onError("Gemini session is not ready")
+            return
+        }
+        val message = ClientContentMessage(
+            clientContent = ClientContent(
+                turns = listOf(Content(role = "user", parts = listOf(Part(text = text)))),
+                turnComplete = true
+            )
+        )
+        webSocket?.send(json.encodeToString(ClientContentMessage.serializer(), message))
+    }
+
     private fun sendAudioStreamEndInternal() {
         val input = RealtimeInput(
             realtimeInput = MediaChunks(audioStreamEnd = true)

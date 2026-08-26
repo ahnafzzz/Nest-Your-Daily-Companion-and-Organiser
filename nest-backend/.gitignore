@@ -1,0 +1,6 @@
+.local/
+.venv/
+model-cache/
+*.log
+__pycache__/
+.pytest_cache/

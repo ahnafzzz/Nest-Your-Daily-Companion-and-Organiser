@@ -30,6 +30,7 @@ fun SurveyScreen(
     }
 
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = {
             CenterAlignedTopAppBar(
                 title = { Text("Daily Nest", fontWeight = FontWeight.Bold) }

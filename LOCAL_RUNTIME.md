@@ -9,19 +9,22 @@ For the normal emulator/demo workflow:
 ./start-nest.sh
 ```
 
-Press Ctrl+C to stop both services. Voice uses CPU-only whisper.cpp and Piper subprocesses managed
-by FastAPI. Provision them once before starting the backend:
+Press Ctrl+C to stop the persistent Qwen and FastAPI services. Text and turn-based voice chat use
+this local runtime. Voice requires the project-local whisper.cpp, Piper, and SmolLM3 artifacts:
 
 ```bash
 ./nest-backend/provision-speech.sh
 ```
 
-No additional voice server or port is started. A voice turn uploads its temporary WAV only
-to FastAPI, which deletes its temporary inference copy after transcription. The persistent
-conversation recording remains in Android app-private storage.
+Android uploads one app-private turn WAV to FastAPI. FastAPI invokes whisper.cpp and Piper as
+short-lived CPU subprocesses and routes reply generation to the CPU-only SmolLM3 runtime on the
+loopback-only port 8081. FastAPI starts SmolLM3 when a voice session begins, reuses it across that
+session, and stops it after the end-session grace period. Text and Notebook continue using the
+Qwen3.5 runtime on port 8080. The persistent conversation recording remains in Android app-private
+storage.
 
-The Android emulator defaults to `http://10.0.2.2:8000/`. Open **Local AI runtime**
-on the Dashboard to check health or change the URL without reinstalling the app.
+The Android emulator defaults to `http://10.0.2.2:8000/`. Open Dashboard settings and choose
+**Developer / Local Runtime Status** to check health or change the URL without reinstalling.
 
 ## Physical Android device
 
@@ -38,11 +41,11 @@ firewall. LAN HTTP is unencrypted: other devices on that network may observe con
 traffic, so do not use it on public/untrusted Wi-Fi. Prefer HTTPS for anything beyond the
 local university prototype.
 
-llama.cpp stays bound to `127.0.0.1:8080`; never expose it directly. Only FastAPI may be
+Both llama.cpp ports 8080 and 8081 stay bound to `127.0.0.1`; never expose them directly. Only FastAPI may be
 LAN-accessible when explicitly requested. Return FastAPI to its default loopback binding
 after physical-device testing.
 
-The health endpoint reports FastAPI separately from Companion and Organizer readiness:
+The health endpoint reports FastAPI, core, voice, emotion, STT, and TTS readiness separately:
 
 ```bash
 curl http://127.0.0.1:8000/api/v1/health

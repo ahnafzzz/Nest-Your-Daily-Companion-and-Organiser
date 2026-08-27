@@ -28,6 +28,7 @@ interface WellnessRepository {
     suspend fun saveChatLog(log: ConversationMessage)
     fun getAllChatLogs(userId: String): Flow<List<ConversationMessage>>
     fun getMessagesForConversation(conversationId: String): Flow<List<ConversationMessage>>
+    suspend fun deleteConversation(conversation: Conversation)
 
     // Tasks
     suspend fun saveTask(task: Task)

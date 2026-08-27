@@ -59,6 +59,9 @@ class EmotionService:
         """Load cached weights before serving requests; failure remains non-fatal."""
         return self._load() is not None
 
+    def is_available(self) -> bool:
+        return self._pipeline is not None
+
     def classify(self, text: str) -> EmotionSignal | None:
         if len(text.split()) < 2:
             return None

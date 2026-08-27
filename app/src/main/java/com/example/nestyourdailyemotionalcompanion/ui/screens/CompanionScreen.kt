@@ -1,6 +1,9 @@
 package com.example.nestyourdailyemotionalcompanion.ui.screens
 
 import androidx.activity.compose.BackHandler
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
@@ -8,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -18,6 +22,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.scale
@@ -38,18 +43,35 @@ import com.example.nestyourdailyemotionalcompanion.data.local.entity.Conversatio
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.accompanist.permissions.ExperimentalPermissionsApi
 import com.google.accompanist.permissions.isGranted
+import com.google.accompanist.permissions.shouldShowRationale
 import com.google.accompanist.permissions.rememberPermissionState
 import kotlin.math.sin
+import com.example.nestyourdailyemotionalcompanion.ui.components.NestBottomBar
+import com.example.nestyourdailyemotionalcompanion.ui.components.NestTab
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalPermissionsApi::class)
 @Composable
 fun CompanionScreen(
     viewModel: CompanionViewModel,
     onBack: () -> Unit,
-    isTextMode: Boolean = false
+    isTextMode: Boolean = false,
+    onTab: ((NestTab) -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val permissionState = rememberPermissionState(android.Manifest.permission.RECORD_AUDIO)
+    val context = LocalContext.current
+    var permissionRequested by rememberSaveable { mutableStateOf(false) }
+    val permissionState = rememberPermissionState(android.Manifest.permission.RECORD_AUDIO) { granted ->
+        permissionRequested = true
+        if (!granted) viewModel.microphonePermissionDenied()
+    }
+    val permanentlyDenied = permissionRequested && !permissionState.status.isGranted &&
+        !permissionState.status.shouldShowRationale
+    val transcriptListState = rememberLazyListState()
+    LaunchedEffect(state.textMessages.size) {
+        if (state.textMessages.isNotEmpty()) {
+            transcriptListState.animateScrollToItem(state.textMessages.lastIndex)
+        }
+    }
 
     BackHandler {
         if (!state.isFinalizing) viewModel.finalizeConversation(onBack)
@@ -60,23 +82,23 @@ fun CompanionScreen(
             state.isThinking -> MaterialTheme.colorScheme.secondary
             state.isSpeaking -> MaterialTheme.colorScheme.tertiary
             state.isListening -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.outlineVariant
+            else -> MaterialTheme.colorScheme.primary
         },
         animationSpec = tween(500),
         label = "OrbitalColor"
     )
 
-    Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.8f))) {
-        FullScreenGlow(
-            color = orbitalColor,
-            isListening = state.isListening,
-            amplitude = state.rmsAmplitude
+    Box(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        if (!isTextMode) FullScreenGlow(
+            color = orbitalColor, isListening = state.isListening, amplitude = state.rmsAmplitude
         )
 
         Scaffold(
+            modifier = Modifier.imePadding(),
+            contentWindowInsets = WindowInsets.safeDrawing,
             topBar = {
                 CenterAlignedTopAppBar(
-                    title = { Text("Nest", fontWeight = FontWeight.SemiBold) },
+                    title = { Text(if (isTextMode) "Nest" else "Nest Voice", fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
                         IconButton(onClick = {
                             viewModel.finalizeConversation(onBack)
@@ -89,7 +111,8 @@ fun CompanionScreen(
                     )
                 )
             },
-            containerColor = Color.Transparent
+            containerColor = Color.Transparent,
+            bottomBar = { if (onTab != null) NestBottomBar(NestTab.TALK, onTab) }
         ) { padding ->
             Column(
                 modifier = Modifier
@@ -98,25 +121,25 @@ fun CompanionScreen(
                     .padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Spacer(modifier = Modifier.height(40.dp))
+                Spacer(modifier = Modifier.height(if (isTextMode) 8.dp else 32.dp))
 
                 // State Indicator
-                Text(
+                if (!isTextMode) Text(
                     text = when {
                         state.isFinalizing -> "Saving conversation..."
-                        !isTextMode && state.voiceStage == VoiceStage.TRANSCRIBING -> "Transcribing locally..."
-                        !isTextMode && state.voiceStage == VoiceStage.SENDING -> "Sending transcript..."
-                        state.isThinking -> "Nest is thinking..."
+                        state.error != null -> "Error"
+                        state.voiceStage == VoiceStage.CONNECTING -> "Nest Voice is getting ready…"
+                        !isTextMode && state.voiceStage in setOf(VoiceStage.TRANSCRIBING, VoiceStage.SENDING, VoiceStage.THINKING) -> "Thinking"
                         state.isSpeaking -> "Nest is speaking"
-                        state.isListening -> "Listening to you..."
-                        else -> if (isTextMode) "Ready to chat" else "Ready to listen"
+                        state.isListening -> "Listening"
+                        else -> "Ready to listen"
                     },
                     style = MaterialTheme.typography.labelLarge,
-                    color = orbitalColor,
+                    color = if (state.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground,
                     fontWeight = FontWeight.Medium
                 )
 
-                state.error?.let { error ->
+                if (!isTextMode) state.error?.let { error ->
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
                         text = error,
@@ -135,6 +158,30 @@ fun CompanionScreen(
                         onRetry = viewModel::retryLastTextMessage,
                         modifier = Modifier.weight(1f).fillMaxWidth()
                     )
+                } else if (!permissionState.status.isGranted) {
+                    Spacer(Modifier.weight(1f))
+                    Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(56.dp), tint = orbitalColor)
+                    Spacer(Modifier.height(20.dp))
+                    Text(
+                        "Nest needs microphone access for voice conversations.",
+                        style = MaterialTheme.typography.titleMedium,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = {
+                            if (permanentlyDenied) {
+                                context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                    data = Uri.fromParts("package", context.packageName, null)
+                                })
+                            } else {
+                                permissionRequested = true
+                                permissionState.launchPermissionRequest()
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text(if (permanentlyDenied) "Open Settings" else "Allow microphone") }
+                    Spacer(Modifier.weight(1f))
                 } else {
                     // Central Visualizer Area
                     Box(
@@ -161,14 +208,39 @@ fun CompanionScreen(
                         Spacer(modifier = Modifier.height(32.dp))
                     }
 
-                    if (state.lastUserText.isNotBlank()) {
-                        Text("You: ${state.lastUserText}", modifier = Modifier.fillMaxWidth(), color = Color.White)
-                        Spacer(Modifier.height(8.dp))
+                    Text("TRANSCRIPT", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth())
+                    Spacer(Modifier.height(6.dp))
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 220.dp),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.surface
+                    ) {
+                        if (state.textMessages.isEmpty()) {
+                            Text(
+                                "Your conversation will appear here.",
+                                Modifier.padding(14.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        } else LazyColumn(
+                            state = transcriptListState,
+                            modifier = Modifier.fillMaxWidth(),
+                            contentPadding = PaddingValues(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            items(state.textMessages) { message ->
+                                Column {
+                                    Text(
+                                        if (message.role == ConversationRole.USER) "You" else "Nest",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (message.role == ConversationRole.USER) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary
+                                    )
+                                    Text(message.content, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurface)
+                                }
+                            }
+                        }
                     }
-                    if (state.lastAiText.isNotBlank()) {
-                        Text("Nest: ${state.lastAiText}", modifier = Modifier.fillMaxWidth(), color = Color.White)
-                        Spacer(Modifier.height(12.dp))
-                    }
+                    Spacer(Modifier.height(12.dp))
 
                     if (state.canRetry && state.voiceStage == VoiceStage.IDLE) {
                         OutlinedButton(onClick = viewModel::retryLastVoiceMessage, modifier = Modifier.fillMaxWidth()) {
@@ -184,14 +256,9 @@ fun CompanionScreen(
                 // Action Button
                     Button(
                     onClick = { 
-                        if (permissionState.status.isGranted) {
-                            if (state.isListening) viewModel.stopListening()
-                            else if (state.isSpeaking) viewModel.stopSpeaking()
-                            else viewModel.startListening()
-                        } else {
-                            viewModel.microphonePermissionDenied()
-                            permissionState.launchPermissionRequest()
-                        }
+                        if (state.isListening) viewModel.stopListening()
+                        else if (state.isSpeaking) viewModel.stopSpeaking()
+                        else viewModel.startListening()
                     },
                     modifier = Modifier
                         .fillMaxWidth()
@@ -202,14 +269,13 @@ fun CompanionScreen(
                     enabled = !state.isFinalizing && state.voiceStage in setOf(VoiceStage.IDLE, VoiceStage.RECORDING, VoiceStage.SPEAKING)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                        val icon = if (!permissionState.status.isGranted) Icons.Default.Mic 
-                                   else if (state.isListening || state.isSpeaking) Icons.Default.Stop
+                        val icon = if (state.isListening || state.isSpeaking) Icons.Default.Stop
                                    else Icons.Default.Mic
                         
-                        val text = if (!permissionState.status.isGranted) "Grant Microphone Permission"
-                                   else if (state.isListening) "Stop and transcribe"
+                        val text = if (state.isListening) "Stop"
                                    else if (state.isSpeaking) "Stop speaking"
-                                   else "Record a voice turn"
+                                   else if (state.voiceConversationStarted) "Tell me more"
+                                   else "Tell me what's on your mind"
 
                         Icon(imageVector = icon, contentDescription = null)
                         Spacer(Modifier.width(8.dp))
@@ -226,6 +292,11 @@ fun CompanionScreen(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
                         ) { Text("Cancel voice turn") }
                     }
+                    TextButton(
+                        onClick = { viewModel.finalizeConversation(onBack) },
+                        enabled = !state.isFinalizing,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                    ) { Text("End conversation") }
                 }
             }
         }
@@ -247,6 +318,20 @@ private fun TextCompanionContent(
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 8.dp)
         ) {
+            state.error?.let { error ->
+                item {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                    ) {
+                        Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onErrorContainer)
+                            if (state.canRetry && !state.isThinking) TextButton(onClick = onRetry) { Text("Retry") }
+                        }
+                    }
+                }
+            }
             items(state.textMessages) { message ->
                 val isUser = message.role == ConversationRole.USER
                 Box(
@@ -254,23 +339,22 @@ private fun TextCompanionContent(
                     contentAlignment = if (isUser) Alignment.CenterEnd else Alignment.CenterStart
                 ) {
                     Surface(
-                        color = if (isUser) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.secondaryContainer,
+                        color = if (isUser) MaterialTheme.colorScheme.primaryContainer
+                        else MaterialTheme.colorScheme.surface,
                         shape = MaterialTheme.shapes.large
                     ) {
                         Text(
                             message.content,
                             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                            color = if (isUser) MaterialTheme.colorScheme.onPrimary
-                            else MaterialTheme.colorScheme.onSecondaryContainer
+                            color = if (isUser) MaterialTheme.colorScheme.onPrimaryContainer
+                            else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
             }
             if (state.isThinking) {
-                item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { CircularProgressIndicator(modifier = Modifier.size(24.dp)); Text("Starting or thinking…") } }
+                item { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { CircularProgressIndicator(modifier = Modifier.size(24.dp)); Text("Nest is thinking…") } }
             }
-            if (state.canRetry && !state.isThinking) item { Button(onClick = onRetry) { Text("Retry last message") } }
         }
 
         Row(
@@ -283,7 +367,13 @@ private fun TextCompanionContent(
                 modifier = Modifier.weight(1f),
                 placeholder = { Text("Message Nest") },
                 enabled = !state.isThinking && !state.isFinalizing,
-                maxLines = 4
+                maxLines = 4,
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                    focusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unfocusedPlaceholderColor = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             )
             IconButton(
                 onClick = {

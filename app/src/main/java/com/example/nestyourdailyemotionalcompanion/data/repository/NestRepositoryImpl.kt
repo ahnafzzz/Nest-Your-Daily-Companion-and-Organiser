@@ -19,13 +19,24 @@ import retrofit2.HttpException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import com.example.nestyourdailyemotionalcompanion.data.remote.SynthesisRequest
+import com.example.nestyourdailyemotionalcompanion.data.remote.SessionAnalysisRequest
+import com.example.nestyourdailyemotionalcompanion.data.remote.SessionCandidateStateRequest
+import android.util.Base64
+import android.util.Log
+import android.os.SystemClock
+import org.json.JSONObject
 
 object RuntimeHealthMapper {
     fun from(response: com.example.nestyourdailyemotionalcompanion.data.remote.HealthResponse) = RuntimeHealth(
         backend = Availability.AVAILABLE,
-        companion = response.companion.toAvailability(),
-        organizer = response.organizer.toAvailability()
+        companion = response.core.toAvailability(),
+        organizer = response.core.toAvailability(),
+        voice = response.voice.toAvailability(),
+        emotion = response.emotion.toAvailability(),
+        stt = response.stt.toAvailability(),
+        tts = response.tts.toAvailability()
     )
 
     private fun String.toAvailability() = when (lowercase()) {
@@ -82,6 +93,107 @@ class NestRepositoryImpl(
             .also { if (it.size < 45) throw TtsFailedException() }
     }.voiceFailure(isStt = false)
 
+    override suspend fun sendVoiceTurn(
+        conversationId: String,
+        requestId: String,
+        wavFile: java.io.File?,
+        recognizedTranscript: String?
+    ): Result<VoiceTurnResult> = runCatching {
+        val audioPart = wavFile?.let { file ->
+            MultipartBody.Part.createFormData(
+                "audio",
+                file.name,
+                file.asRequestBody("audio/wav".toMediaType())
+            )
+        }
+        val startedAt = SystemClock.elapsedRealtime()
+        val response = api.sendVoiceTurn(
+            url("api/v1/nest/voice-turn"),
+            conversationId.toRequestBody("text/plain".toMediaType()),
+            requestId.toRequestBody("text/plain".toMediaType()),
+            recognizedTranscript?.toRequestBody("text/plain".toMediaType()),
+            audioPart
+        )
+        val duration = SystemClock.elapsedRealtime() - startedAt
+        Log.i(
+            "NestVoice",
+            "stage=BACKEND_RESPONSE status=${response.code()} duration_ms=$duration " +
+                "content_type=${response.headers()["Content-Type"].orEmpty()}"
+        )
+        if (!response.isSuccessful) throw HttpException(response)
+        val body = response.body() ?: throw MalformedBackendResponseException()
+        body.also {
+            if (it.conversationId != conversationId) throw ConversationMismatchException()
+            if (it.transcript.isBlank()) throw EmptyTranscriptException()
+            if (it.message.role != "ASSISTANT" || it.message.content.isBlank()) {
+                throw EmptyAssistantResponseException()
+            }
+        }.let {
+            VoiceTurnResult(
+                transcript = it.transcript.trim(),
+                assistantText = it.message.content.trim(),
+                emotionSignal = it.emotionSignal,
+                audioWav = Base64.decode(it.audioBase64, Base64.DEFAULT).also { audio ->
+                    if (audio.size < 45) throw TtsFailedException()
+                    Log.i("NestVoice", "stage=AUDIO_RESPONSE_RECEIVED audio_bytes=${audio.size}")
+                }
+            )
+        }
+    }.fold(
+        onSuccess = { Result.success(it) },
+        onFailure = { error -> Result.failure(mapVoiceTurnFailure(error)) }
+    )
+
+    override suspend fun startVoiceSession(conversationId: String): Result<Unit> = runCatching {
+        api.startVoiceSession(url("api/v1/nest/voice-session/$conversationId/start")).also {
+            if (it.conversationId != conversationId || it.status != "ready") {
+                throw MalformedBackendResponseException()
+            }
+        }
+    }.map { Unit }.voiceSessionFailure()
+
+    override suspend fun endVoiceSession(conversationId: String): Result<Unit> = runCatching {
+        api.endVoiceSession(url("api/v1/nest/voice-session/$conversationId/end")).also {
+            if (it.conversationId != conversationId) throw MalformedBackendResponseException()
+        }
+    }.map { Unit }.voiceSessionFailure()
+
+    override suspend fun analyzeConversation(
+        conversationId: String,
+        context: SessionAnalysisRequest
+    ): Result<Unit> = runCatching {
+        api.analyzeConversation(
+            url("api/v1/nest/conversations/$conversationId/analyze"),
+            context
+        ).also {
+            if (it.conversationId != conversationId || it.status != "ANALYZING") {
+                throw MalformedBackendResponseException()
+            }
+        }
+    }.map { Unit }.mapFailure("companion")
+
+    override suspend fun getPendingCandidates(conversationId: String) = runCatching {
+        api.getSessionCandidates(
+            url("api/v1/nest/session-candidates?conversation_id=$conversationId&state=PENDING")
+        )
+    }.mapFailure("companion")
+
+    override suspend fun updateCandidateState(candidateId: String, state: String): Result<Unit> =
+        runCatching {
+            api.updateSessionCandidate(
+                url("api/v1/nest/session-candidates/$candidateId/state"),
+                SessionCandidateStateRequest(state)
+            ).also { if (it.id != candidateId || it.state != state) throw MalformedBackendResponseException() }
+        }.map { Unit }.mapFailure("companion")
+
+    override suspend fun getConversationInsights() =
+        runCatching { api.getSessionInsights(url("api/v1/nest/session-insights")) }
+            .mapFailure("companion")
+
+    override suspend fun getFeedSuggestion(): Result<String?> =
+        runCatching { api.getFeed(url("api/v1/nest/feed")).suggestion }
+            .mapFailure("companion")
+
     private suspend fun url(path: String) = backendUrl.first().apiUrl(path)
 
     private fun <T> Result<T>.mapFailure(model: String): Result<T> = fold(
@@ -105,6 +217,44 @@ class NestRepositoryImpl(
             error is HttpException && error.code() == 502 -> if (isStt) SttFailedException() else TtsFailedException()
             error is SocketTimeoutException -> BackendTimeoutException(error)
             error is ConnectException || error is UnknownHostException -> BackendUnavailableException(error)
+            else -> error
+        }) }
+    )
+
+    private fun mapVoiceTurnFailure(error: Throwable): Throwable {
+        if (error is HttpException) {
+            val responseCode = runCatching { error.response()?.errorBody()?.string().orEmpty() }
+                .getOrDefault("")
+            val detail = runCatching { JSONObject(responseCode).optJSONObject("detail") }.getOrNull()
+            val code = detail?.optString("code").orEmpty()
+            val transcript = detail?.optString("transcript")?.takeIf(String::isNotBlank)
+            val assistant = detail?.optString("assistant_text")?.takeIf(String::isNotBlank)
+            val mapped = when (code) {
+                "STT_UNAVAILABLE" -> SttUnavailableException()
+                "STT_FAILED" -> SttFailedException()
+                "NO_SPEECH" -> EmptyTranscriptException()
+                "VOICE_MODEL_UNAVAILABLE" -> VoiceModelUnavailableException()
+                "TTS_UNAVAILABLE" -> TtsUnavailableException()
+                "TTS_FAILED" -> TtsFailedException()
+                else -> error
+            }
+            return VoiceTurnRemoteException(mapped, transcript, assistant)
+        }
+        return when (error) {
+            is SocketTimeoutException -> BackendTimeoutException(error)
+            is ConnectException, is UnknownHostException -> BackendUnavailableException(error)
+            is JsonDataException, is IllegalArgumentException -> MalformedBackendResponseException(error)
+            else -> error
+        }
+    }
+
+    private fun <T> Result<T>.voiceSessionFailure(): Result<T> = fold(
+        onSuccess = { Result.success(it) },
+        onFailure = { error -> Result.failure(when {
+            error is HttpException && error.code() == 503 -> VoiceModelUnavailableException()
+            error is SocketTimeoutException -> BackendTimeoutException(error)
+            error is ConnectException || error is UnknownHostException -> BackendUnavailableException(error)
+            error is JsonDataException -> MalformedBackendResponseException(error)
             else -> error
         }) }
     )

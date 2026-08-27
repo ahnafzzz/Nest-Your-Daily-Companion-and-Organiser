@@ -1,5 +1,7 @@
 from pathlib import Path
+import base64
 import sys
+import threading
 
 import httpx
 import pytest
@@ -12,15 +14,23 @@ from database import get_session
 from main import create_app
 from models import (
     BrainDumpResponse,
+    Conversation,
     ConversationMessage,
     EmotionRecord,
     OrganizerEventResponse,
     OrganizerMemoryResponse,
     OrganizerTaskResponse,
+    SessionCandidate,
 )
 from services.companion import CompanionUnavailable
 from services.emotion import EmotionSignal
 from services.organizer import OrganizerInvalidOutput, OrganizerService, OrganizerUnavailable
+from services.voice_companion import (
+    MODEL_ID as VOICE_MODEL_ID,
+    NEST_VOICE_SYSTEM_PROMPT,
+    VoiceCompanionUnavailable,
+    VoiceCompanionService,
+)
 from services.speech import SttFailed, SttUnavailable, TtsUnavailable
 
 
@@ -62,6 +72,15 @@ class CountingEmotion(MockEmotion):
 
     def classify(self, text):
         self.calls += 1
+        return super().classify(text)
+
+
+class CapturingEmotion(MockEmotion):
+    def __init__(self):
+        self.inputs = []
+
+    def classify(self, text):
+        self.inputs.append(text)
         return super().classify(text)
 
 
@@ -117,11 +136,21 @@ class AmbiguousOrganizer:
 
 
 class MockSpeech:
+    def __init__(self):
+        self.transcription_calls = 0
+
     def transcribe(self, audio):
+        self.transcription_calls += 1
         return "Hello Nest"
 
     def synthesize(self, text):
         return b"RIFF" + bytes(64)
+
+    def stt_available(self):
+        return True
+
+    def tts_available(self):
+        return True
 
 
 class FailingSpeech:
@@ -131,8 +160,74 @@ class FailingSpeech:
     def synthesize(self, text):
         raise TtsUnavailable("missing")
 
+    def stt_available(self):
+        return False
 
-def make_client(companion=None, emotion=None, organizer=None, speech=None):
+    def tts_available(self):
+        return False
+
+
+class MockVoice:
+    def __init__(self, reply="Hello from local Nest voice."):
+        self.reply = reply
+        self.contexts = []
+
+    def generate_reply(self, recent_messages, emotion_summary=None):
+        self.contexts.append((recent_messages, emotion_summary))
+        return self.reply
+
+
+class FailOnceVoice(MockVoice):
+    def __init__(self):
+        super().__init__()
+        self.failed = False
+
+    def generate_reply(self, recent_messages, emotion_summary=None):
+        if not self.failed:
+            self.failed = True
+            raise VoiceCompanionUnavailable("cold voice model")
+        return super().generate_reply(recent_messages, emotion_summary)
+
+
+class MockVoiceRuntime:
+    def __init__(self, voice=None):
+        self.voice = voice or MockVoice()
+        self.prepare_calls = 0
+        self.begin_calls = 0
+        self.finish_calls = 0
+        self.end_calls = 0
+        self.shutdown_calls = 0
+        self.state = "available"
+
+    def prepare_session(self, conversation_id):
+        self.prepare_calls += 1
+
+    def begin_turn(self, conversation_id):
+        self.begin_calls += 1
+        return self.voice
+
+    def finish_turn(self, conversation_id):
+        self.finish_calls += 1
+
+    def end_session(self, conversation_id):
+        self.end_calls += 1
+
+    def shutdown(self):
+        self.shutdown_calls += 1
+
+
+class MockSessionAnalysis:
+    def __init__(self):
+        self.calls = []
+        self.called = threading.Event()
+
+    def analyze_and_persist(self, session, conversation_id, context=None):
+        self.calls.append((conversation_id, context))
+        self.called.set()
+        return None
+
+
+def make_client(companion=None, emotion=None, organizer=None, speech=None, voice_runtime=None, analysis=None):
     engine = create_engine(
         "sqlite://",
         connect_args={"check_same_thread": False},
@@ -144,6 +239,9 @@ def make_client(companion=None, emotion=None, organizer=None, speech=None):
         emotion or MockEmotion(),
         organizer or MockOrganizer(),
         speech or MockSpeech(),
+        voice_runtime or MockVoiceRuntime(),
+        analysis or MockSessionAnalysis(),
+        engine,
     )
 
     async def test_session():
@@ -173,8 +271,8 @@ async def test_health_succeeds_without_models():
         response = await client.get("/api/v1/health")
     assert response.status_code == 200
     assert response.json()["status"] == "ok"
-    assert response.json()["companion"] == "unavailable"
-    assert response.json()["organizer"] == "unavailable"
+    assert response.json()["core"] == "unavailable"
+    assert response.json()["voice"] == "available"
 
 
 @pytest.mark.anyio
@@ -257,6 +355,148 @@ async def test_conversation_history_and_emotion_are_stored_in_order():
     second_context = companion.contexts[1][0]
     assert second_context[0]["content"] == "I present Friday."
     assert second_context[-1]["content"] == "I'm not prepared."
+
+
+@pytest.mark.anyio
+async def test_voice_turn_uses_voice_companion_not_core_and_returns_audio():
+    core = MockCompanion(reply="WRONG CORE RESPONSE")
+    voice = MockVoice(reply="Hello from local Nest voice.")
+    runtime = MockVoiceRuntime(voice)
+    emotion = CapturingEmotion()
+    app, engine = make_client(companion=core, voice_runtime=runtime, emotion=emotion)
+    async with client_for(app) as client:
+        response = await client.post(
+            "/api/v1/nest/voice-turn",
+            data={
+                "conversation_id": "voice-conversation",
+                "client_request_id": "voice-turn-1",
+            },
+            files={"audio": ("turn.wav", b"RIFF" + bytes(64), "audio/wav")},
+        )
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["conversation_id"] == "voice-conversation"
+    assert body["transcript"] == "Hello Nest"
+    assert body["message"] == {"role": "ASSISTANT", "content": "Hello from local Nest voice."}
+    assert base64.b64decode(body["audio_base64"]).startswith(b"RIFF")
+    with Session(engine) as session:
+        messages = session.exec(
+            select(ConversationMessage).order_by(ConversationMessage.id)
+        ).all()
+    assert [(message.role, message.content) for message in messages] == [
+        ("USER", "Hello Nest"),
+        ("ASSISTANT", "Hello from local Nest voice."),
+    ]
+    assert len(voice.contexts) == 1
+    assert core.contexts == []
+    assert emotion.inputs == ["Hello Nest"]
+    assert runtime.begin_calls == 1
+    assert runtime.finish_calls == 1
+
+
+@pytest.mark.anyio
+async def test_voice_retry_reuses_recognized_transcript_without_retranscribing():
+    speech = MockSpeech()
+    app, engine = make_client(
+        speech=speech,
+        voice_runtime=MockVoiceRuntime(FailOnceVoice()),
+    )
+    form = {
+        "conversation_id": "voice-retry",
+        "client_request_id": "voice-retry-request",
+    }
+    async with client_for(app) as client:
+        failed = await client.post(
+            "/api/v1/nest/voice-turn",
+            data=form,
+            files={"audio": ("turn.wav", b"RIFF" + bytes(64), "audio/wav")},
+        )
+        retried = await client.post(
+            "/api/v1/nest/voice-turn",
+            data={**form, "transcript": failed.json()["detail"]["transcript"]},
+        )
+
+    assert failed.status_code == 503
+    assert retried.status_code == 200
+    assert speech.transcription_calls == 1
+    with Session(engine) as session:
+        messages = session.exec(
+            select(ConversationMessage).where(
+                ConversationMessage.conversation_id == "voice-retry"
+            )
+        ).all()
+    assert [message.role for message in messages] == ["USER", "ASSISTANT"]
+
+
+@pytest.mark.anyio
+async def test_voice_session_start_and_end_use_lifecycle_controller():
+    runtime = MockVoiceRuntime()
+    app, _ = make_client(voice_runtime=runtime)
+    async with client_for(app) as client:
+        started = await client.post("/api/v1/nest/voice-session/voice-1/start")
+        ended = await client.post("/api/v1/nest/voice-session/voice-1/end")
+    assert started.status_code == 200
+    assert started.json()["status"] == "ready"
+    assert ended.status_code == 200
+    assert ended.json()["status"] == "ending"
+    assert runtime.prepare_calls == 1
+    assert runtime.end_calls == 1
+
+
+@pytest.mark.anyio
+async def test_analysis_trigger_is_shared_by_text_and_voice_and_returns_immediately():
+    analysis = MockSessionAnalysis()
+    app, _ = make_client(analysis=analysis)
+    async with client_for(app) as client:
+        response = await client.post(
+            "/api/v1/nest/conversations/text-1/analyze",
+            json={
+                "conversation_type": "TEXT",
+                "title": "Study plan",
+                "profile_goals": ["Study consistently"],
+                "existing_tasks": [],
+                "existing_events": [],
+                "existing_memories": [],
+            },
+        )
+    assert response.status_code == 202
+    assert response.json() == {"conversation_id": "text-1", "status": "ANALYZING"}
+    assert analysis.called.wait(1)
+    assert analysis.calls[0][0] == "text-1"
+    assert analysis.calls[0][1].profile_goals == ["Study consistently"]
+
+
+@pytest.mark.anyio
+async def test_candidate_review_state_is_idempotent_and_filtered():
+    app, engine = make_client()
+    with Session(engine) as session:
+        session.add(Conversation(id="candidate-conversation"))
+        session.add(SessionCandidate(
+            id="candidate-1",
+            conversation_id="candidate-conversation",
+            candidate_type="TASK",
+            content="Finish slides",
+        ))
+        session.commit()
+    async with client_for(app) as client:
+        pending = await client.get(
+            "/api/v1/nest/session-candidates?conversation_id=candidate-conversation&state=PENDING"
+        )
+        approved = await client.post(
+            "/api/v1/nest/session-candidates/candidate-1/state",
+            json={"state": "APPROVED"},
+        )
+        repeated = await client.post(
+            "/api/v1/nest/session-candidates/candidate-1/state",
+            json={"state": "APPROVED"},
+        )
+        no_longer_pending = await client.get(
+            "/api/v1/nest/session-candidates?conversation_id=candidate-conversation&state=PENDING"
+        )
+    assert pending.status_code == 200 and len(pending.json()) == 1
+    assert approved.status_code == repeated.status_code == 200
+    assert no_longer_pending.json() == []
 
 
 @pytest.mark.anyio
@@ -379,6 +619,20 @@ async def test_stt_and_tts_unavailable_are_distinct():
 def test_malformed_model_json_is_rejected_before_response_or_persistence():
     with pytest.raises(OrganizerInvalidOutput):
         OrganizerService()._validate_result("Remember this", "not valid json")
+
+
+def test_organizer_reuses_nest_core_qwen_endpoint():
+    service = OrganizerService(endpoint="http://127.0.0.1:8080/v1/chat/completions")
+    assert service.model == "Qwen/Qwen3.5-4B"
+    assert service.endpoint == "http://127.0.0.1:8080/v1/chat/completions"
+
+
+def test_voice_service_has_independent_smollm_boundary_and_spoken_prompt():
+    service = VoiceCompanionService(endpoint="http://127.0.0.1:8081/v1/chat/completions")
+    assert service.model == VOICE_MODEL_ID == "HuggingFaceTB/SmolLM3-3B"
+    assert service.endpoint == "http://127.0.0.1:8081/v1/chat/completions"
+    assert "speaking aloud" in NEST_VOICE_SYSTEM_PROMPT
+    assert "one to three short sentences" in NEST_VOICE_SYSTEM_PROMPT
 
 
 def test_identical_source_produces_stable_ids_for_duplicate_prevention():

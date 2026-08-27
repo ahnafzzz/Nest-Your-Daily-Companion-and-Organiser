@@ -13,6 +13,15 @@ class AuthRepositoryImpl : AuthRepository {
     override val currentUserUid: String?
         get() = auth.currentUser?.uid
 
+    override val currentDisplayName: String?
+        get() = auth.currentUser?.displayName?.trim()?.takeIf { it.isNotBlank() && '@' !in it }
+
+    override val currentEmail: String?
+        get() = auth.currentUser?.email
+
+    override val currentUserCreatedAt: Long?
+        get() = auth.currentUser?.metadata?.creationTimestamp
+
     override val authState: Flow<String?> = callbackFlow {
         val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
             trySend(firebaseAuth.currentUser?.uid)

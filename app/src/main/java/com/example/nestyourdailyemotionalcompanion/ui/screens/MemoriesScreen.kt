@@ -22,6 +22,7 @@ fun MemoriesScreen(viewModel: OrganizerViewModel, onBack: () -> Unit) {
     var creating by remember { mutableStateOf(false) }
     var pendingDelete by remember { mutableStateOf<Memory?>(null) }
     Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
         topBar = { CenterAlignedTopAppBar(title = { Text("Memories") }, navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }) },
         floatingActionButton = { FloatingActionButton(onClick = { creating = true }) { Icon(Icons.Default.Add, "Add memory") } }
     ) { padding ->

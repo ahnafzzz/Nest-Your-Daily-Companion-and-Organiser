@@ -46,6 +46,9 @@ class WellnessRepositoryImpl(private val wellnessDao: WellnessDao) : WellnessRep
     override fun getMessagesForConversation(conversationId: String): Flow<List<ConversationMessage>> =
         wellnessDao.getMessagesForConversation(conversationId)
 
+    override suspend fun deleteConversation(conversation: Conversation) =
+        wellnessDao.deleteConversation(conversation)
+
     override suspend fun saveTask(task: Task) =
         wellnessDao.insertTask(task)
 

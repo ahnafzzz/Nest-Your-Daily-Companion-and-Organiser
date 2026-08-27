@@ -54,6 +54,19 @@ interface WellnessDao {
     @Query("SELECT * FROM chat_logs WHERE userId = :userId ORDER BY timestamp ASC")
     fun getAllChatLogs(userId: String): Flow<List<ConversationMessage>>
 
+    @Query("DELETE FROM chat_logs WHERE conversationId = :conversationId")
+    suspend fun deleteConversationMessages(conversationId: String)
+
+    @Query("DELETE FROM conversations WHERE sessionId = :conversationId AND userId = :userId")
+    suspend fun deleteConversationRow(conversationId: String, userId: String): Int
+
+    @Transaction
+    suspend fun deleteConversation(conversation: Conversation) {
+        if (deleteConversationRow(conversation.id, conversation.userId) > 0) {
+            deleteConversationMessages(conversation.id)
+        }
+    }
+
     // Tasks
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTask(task: Task)
@@ -66,6 +79,9 @@ interface WellnessDao {
 
     @Query("SELECT * FROM tasks WHERE userId = :userId ORDER BY dueAt ASC")
     fun getAllTasks(userId: String): Flow<List<Task>>
+
+    @Query("SELECT * FROM tasks WHERE id = :taskId LIMIT 1")
+    suspend fun getTaskById(taskId: Long): Task?
 
     @Delete
     suspend fun deleteTask(task: Task)
@@ -82,6 +98,9 @@ interface WellnessDao {
 
     @Query("SELECT * FROM events WHERE userId = :userId ORDER BY startAt ASC")
     fun getAllEvents(userId: String): Flow<List<Event>>
+
+    @Query("SELECT * FROM events WHERE id = :eventId LIMIT 1")
+    suspend fun getEventById(eventId: Long): Event?
 
     @Delete
     suspend fun deleteEvent(event: Event)

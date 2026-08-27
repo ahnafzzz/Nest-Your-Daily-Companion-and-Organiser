@@ -1,49 +1,53 @@
 package com.example.nestyourdailyemotionalcompanion.ui.theme
 
-import android.app.Activity
-import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Color
+import com.example.nestyourdailyemotionalcompanion.data.repository.AppearanceMode
 
-private val DarkColorScheme = darkColorScheme(
-    primary = DarkPrimary,
-    secondary = DarkSecondary,
-    tertiary = DarkTertiary
+private val NestLightColors = lightColorScheme(
+    primary = NestBlue, onPrimary = NestSurface,
+    primaryContainer = Color(0xFFE3E6FF), onPrimaryContainer = Color(0xFF29316F),
+    secondary = Color(0xFF56806E), onSecondary = NestSurface,
+    secondaryContainer = NestMint, onSecondaryContainer = Color(0xFF23483A),
+    tertiary = Color(0xFF96624E), tertiaryContainer = NestPeach,
+    onTertiaryContainer = Color(0xFF5B3021),
+    background = NestWarmBackground, onBackground = NestCharcoal,
+    surface = NestSurface, onSurface = NestCharcoal,
+    surfaceVariant = Color(0xFFF0EEF3), onSurfaceVariant = NestMuted,
+    outline = NestOutline, outlineVariant = Color(0xFFE9E6ED),
+    error = NestError, onError = NestSurface
 )
 
-private val LightColorScheme = lightColorScheme(
-    primary = PrimaryVibrant,
-    secondary = SecondaryVibrant,
-    tertiary = TertiaryVibrant,
-    primaryContainer = PrimaryContainerVibrant
+private val NestDarkColors = darkColorScheme(
+    primary = NestBlueDark, onPrimary = Color(0xFF20285E),
+    primaryContainer = Color(0xFF3C477F), onPrimaryContainer = Color(0xFFE1E4FF),
+    secondary = Color(0xFFA9D4BF), secondaryContainer = Color(0xFF315545),
+    onSecondaryContainer = NestDarkText,
+    tertiary = Color(0xFFF0B9A0), tertiaryContainer = Color(0xFF704936),
+    background = NestDarkBackground, onBackground = NestDarkText,
+    surface = NestDarkSurface, onSurface = NestDarkText,
+    surfaceVariant = NestDarkSurfaceVariant, onSurfaceVariant = NestDarkMuted,
+    outline = Color(0xFF484951), error = Color(0xFFFFB3B4)
 )
 
 @Composable
 fun NestYourDailyEmotionalCompanionTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
-    // Dynamic color is available on Android 12+
-    dynamicColor: Boolean = true,
+    appearanceMode: AppearanceMode = AppearanceMode.LIGHT,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = when {
-        dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            val context = LocalContext.current
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-        }
-
-        darkTheme -> DarkColorScheme
-        else -> LightColorScheme
+    val dark = when (appearanceMode) {
+        AppearanceMode.LIGHT -> false
+        AppearanceMode.DARK -> true
+        AppearanceMode.SYSTEM -> isSystemInDarkTheme()
     }
-
     MaterialTheme(
-        colorScheme = colorScheme,
+        colorScheme = if (dark) NestDarkColors else NestLightColors,
         typography = Typography,
+        shapes = NestShapes,
         content = content
     )
 }

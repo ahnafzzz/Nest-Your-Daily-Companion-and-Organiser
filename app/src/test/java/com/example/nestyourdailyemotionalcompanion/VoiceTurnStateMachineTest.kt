@@ -6,6 +6,13 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VoiceTurnStateMachineTest {
+    @Test fun greetingCompletesBeforeAutomaticListeningStarts() {
+        val machine = VoiceTurnStateMachine()
+        assertTrue(machine.transition(VoiceStage.SPEAKING))
+        assertTrue(machine.transition(VoiceStage.IDLE))
+        assertTrue(machine.transition(VoiceStage.RECORDING))
+    }
+
     @Test fun successfulTurnUsesDeterministicStages() {
         val machine = VoiceTurnStateMachine()
         listOf(VoiceStage.RECORDING, VoiceStage.TRANSCRIBING, VoiceStage.SENDING,
@@ -27,6 +34,7 @@ class VoiceTurnStateMachineTest {
         VoiceStage.entries.filter { it != VoiceStage.IDLE }.forEach { target ->
             val machine = VoiceTurnStateMachine()
             when (target) {
+                VoiceStage.CONNECTING -> machine.transition(target)
                 VoiceStage.RECORDING -> machine.transition(target)
                 VoiceStage.TRANSCRIBING -> { machine.transition(VoiceStage.RECORDING); machine.transition(target) }
                 VoiceStage.SENDING -> machine.transition(target)

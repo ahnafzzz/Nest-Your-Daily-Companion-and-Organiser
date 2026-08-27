@@ -25,9 +25,11 @@ fun WellnessLineChart(
 ) {
     val textMeasurer = rememberTextMeasurer()
     val labelStyle = TextStyle(
-        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         fontSize = 10.sp
     )
+    val gridColor = MaterialTheme.colorScheme.outlineVariant
+    val pointCenterColor = MaterialTheme.colorScheme.onPrimary
 
     Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
@@ -61,7 +63,7 @@ fun WellnessLineChart(
                 
                 // Grid Line
                 drawLine(
-                    color = Color.LightGray.copy(alpha = 0.3f),
+                    color = gridColor,
                     start = Offset(paddingLeft, y),
                     end = Offset(width, y),
                     strokeWidth = 1.dp.toPx()
@@ -133,7 +135,7 @@ fun WellnessLineChart(
             // 5. Draw Data Points
             points.forEach { point ->
                 drawCircle(
-                    color = Color.White,
+                    color = pointCenterColor,
                     radius = 5.dp.toPx(),
                     center = point
                 )

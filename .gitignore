@@ -25,3 +25,4 @@ local.properties
 /nest_database*
 /phone_nest_database*
 /nest_data*.csv
+/nest-backend/.runtime/

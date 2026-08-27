@@ -41,10 +41,16 @@ class RuntimeHardeningTest {
     }
 
     @Test fun healthKeepsBackendAndModelsSeparate() {
-        val health = RuntimeHealthMapper.from(HealthResponse("ok", "Nest Backend", "unavailable", "available"))
+        val health = RuntimeHealthMapper.from(HealthResponse(
+            status = "ok",
+            service = "Nest Backend",
+            core = "unavailable",
+            voice = "available"
+        ))
         assertEquals(Availability.AVAILABLE, health.backend)
         assertEquals(Availability.UNAVAILABLE, health.companion)
-        assertEquals(Availability.AVAILABLE, health.organizer)
+        assertEquals(Availability.UNAVAILABLE, health.organizer)
+        assertEquals(Availability.AVAILABLE, health.voice)
     }
 
     @Test fun brainDumpFailuresRemainDistinct() {

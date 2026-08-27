@@ -3,10 +3,6 @@ import json
 import logging
 import os
 from datetime import datetime, timezone
-from pathlib import Path
-import subprocess
-import threading
-import time
 from urllib import error, request
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -20,8 +16,7 @@ from models import (
 
 logger = logging.getLogger(__name__)
 
-MODEL_ID = "Qwen/Qwen3-1.7B"
-BACKEND_ROOT = Path(__file__).resolve().parents[1]
+MODEL_ID = "Qwen/Qwen3.5-4B"
 
 
 class OrganizerUnavailable(RuntimeError):
@@ -140,94 +135,30 @@ supervisor prefers email" is a memory; and "remember to email my supervisor" is 
 
 
 class OrganizerService:
-    """Runs exact Qwen3-1.7B transiently on CPU for one extraction at a time."""
+    """Uses the resident Nest Core Qwen3.5 runtime for validated organizer extraction."""
 
-    _inference_lock = threading.Lock()
-
-    def __init__(self):
-        runtime_root = Path(
-            os.getenv("ORGANIZER_RUNTIME_ROOT", BACKEND_ROOT / ".local/llama/usr")
-        )
-        self.server_binary = Path(
-            os.getenv("ORGANIZER_SERVER_BINARY", runtime_root / "bin/llama-server")
-        )
-        self.library_path = runtime_root / "lib"
-        self.model_path = Path(
-            os.getenv(
-                "ORGANIZER_MODEL_PATH",
-                BACKEND_ROOT / "model-cache/qwen/Qwen_Qwen3-1.7B-Q4_K_M.gguf",
-            )
-        )
-        self.host = "127.0.0.1"
-        self.port = int(os.getenv("ORGANIZER_PORT", "8081"))
-        self.timeout = float(os.getenv("ORGANIZER_TIMEOUT", "120"))
-        self.startup_timeout = float(os.getenv("ORGANIZER_STARTUP_TIMEOUT", "30"))
-        self.context_size = int(os.getenv("ORGANIZER_CONTEXT_SIZE", "4096"))
+    def __init__(self, endpoint: str | None = None):
+        base_url = os.getenv("QWEN_BASE_URL", "http://127.0.0.1:8080/v1").rstrip("/")
+        self.endpoint = endpoint or f"{base_url}/chat/completions"
+        self.model = os.getenv("QWEN_MODEL", MODEL_ID)
+        self.timeout = float(os.getenv("QWEN_TIMEOUT", "120"))
 
     def is_available(self) -> bool:
-        return self.server_binary.is_file() and os.access(self.server_binary, os.X_OK) and self.model_path.is_file()
+        health_endpoint = self.endpoint.split("/v1/", 1)[0] + "/health"
+        try:
+            with request.urlopen(health_endpoint, timeout=0.75) as response:
+                return response.status == 200
+        except (error.URLError, TimeoutError, OSError):
+            return False
 
     def organize(self, source_text: str) -> BrainDumpResponse:
-        with self._inference_lock:
-            process = self._start_server()
-            try:
-                self._wait_until_ready(process)
-                raw_content = self._request_extraction(source_text)
-                return self._validate_result(source_text, raw_content)
-            finally:
-                self._stop_server(process)
-
-    def _start_server(self) -> subprocess.Popen:
-        if not self.server_binary.is_file() or not self.model_path.is_file():
-            raise OrganizerUnavailable("The local Nest organizer model is unavailable")
-        environment = os.environ.copy()
-        existing_library_path = environment.get("LD_LIBRARY_PATH")
-        environment["LD_LIBRARY_PATH"] = str(self.library_path) + (
-            f":{existing_library_path}" if existing_library_path else ""
-        )
-        command = [
-            str(self.server_binary),
-            "--model", str(self.model_path),
-            "--host", self.host,
-            "--port", str(self.port),
-            "--ctx-size", str(self.context_size),
-            "--threads", "8",
-            "--threads-batch", "8",
-            "--device", "none",
-            "--gpu-layers", "0",
-            "--flash-attn", "off",
-            "--parallel", "1",
-            "--alias", MODEL_ID,
-        ]
-        try:
-            return subprocess.Popen(
-                command,
-                env=environment,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-        except OSError as exc:
-            logger.warning("Organizer runtime could not start: %s", type(exc).__name__)
-            raise OrganizerUnavailable("The local Nest organizer model is unavailable") from exc
-
-    def _wait_until_ready(self, process: subprocess.Popen) -> None:
-        deadline = time.monotonic() + self.startup_timeout
-        health_url = f"http://{self.host}:{self.port}/health"
-        while time.monotonic() < deadline:
-            if process.poll() is not None:
-                raise OrganizerUnavailable("The local Nest organizer model failed to load")
-            try:
-                with request.urlopen(health_url, timeout=1) as response:
-                    if response.status == 200:
-                        return
-            except (error.URLError, TimeoutError):
-                time.sleep(0.1)
-        raise OrganizerUnavailable("The local Nest organizer model timed out while loading")
+        raw_content = self._request_extraction(source_text)
+        return self._validate_result(source_text, raw_content)
 
     def _request_extraction(self, source_text: str) -> str:
         now = datetime.now(timezone.utc).isoformat()
         payload = {
-            "model": MODEL_ID,
+            "model": self.model,
             "messages": [
                 {"role": "system", "content": ORGANIZER_SYSTEM_PROMPT},
                 {
@@ -248,7 +179,7 @@ class OrganizerService:
             },
         }
         http_request = request.Request(
-            f"http://{self.host}:{self.port}/v1/chat/completions",
+            self.endpoint,
             data=json.dumps(payload).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
@@ -416,14 +347,3 @@ class OrganizerService:
     @staticmethod
     def _word_set(value: str) -> set[str]:
         return {word.strip(".,!?;:()[]{}\"'").lower() for word in value.split() if word.strip()}
-
-    @staticmethod
-    def _stop_server(process: subprocess.Popen) -> None:
-        if process.poll() is not None:
-            return
-        process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)

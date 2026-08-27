@@ -2,7 +2,6 @@ package com.example.nestyourdailyemotionalcompanion.audio
 
 import android.annotation.SuppressLint
 import android.media.*
-import android.util.Base64
 import java.io.File
 import java.io.RandomAccessFile
 import kotlinx.coroutines.*
@@ -10,7 +9,6 @@ import kotlin.math.log10
 import kotlin.math.sqrt
 
 class AudioManager(
-    private val onAudioChunkCaptured: (String) -> Unit,
     private val onRmsChanged: (Float) -> Unit
 ) {
     private val SAMPLE_RATE = 16000
@@ -107,9 +105,6 @@ class AudioManager(
                 if (read > 0) {
                     val chunk = buffer.copyOf(read)
                     appendPcmToRecording(chunk)
-                    val base64 = Base64.encodeToString(chunk, Base64.NO_WRAP)
-                    onAudioChunkCaptured(base64)
-                    
                     // Calculate RMS for visualization
                     calculateRms(chunk)
                 }
@@ -166,20 +161,7 @@ class AudioManager(
     /** Appends PCM data from a synthesized WAV into the persistent 16 kHz session archive. */
     fun appendAssistantWav(wav: ByteArray) {
         if (wav.size <= WAV_HEADER_SIZE || recordingFile == null) return
-        val sourceRate = (0..3).fold(0) { value, index -> value or ((wav[24 + index].toInt() and 0xff) shl (8 * index)) }
-        val source = wav.copyOfRange(WAV_HEADER_SIZE, wav.size)
-        if (sourceRate <= 0 || sourceRate == SAMPLE_RATE) {
-            appendPcmToRecording(source); return
-        }
-        val sourceSamples = source.size / 2
-        val targetSamples = sourceSamples * SAMPLE_RATE / sourceRate
-        val resampled = ByteArray(targetSamples * 2)
-        repeat(targetSamples) { target ->
-            val sourceOffset = (target * sourceRate / SAMPLE_RATE).coerceAtMost(sourceSamples - 1) * 2
-            resampled[target * 2] = source[sourceOffset]
-            resampled[target * 2 + 1] = source[sourceOffset + 1]
-        }
-        appendPcmToRecording(resampled)
+        appendPcmToRecording(resamplePcm16Wav(wav, SAMPLE_RATE))
     }
 
     private fun appendPcmToRecording(pcm: ByteArray) = synchronized(recordingFileLock) {

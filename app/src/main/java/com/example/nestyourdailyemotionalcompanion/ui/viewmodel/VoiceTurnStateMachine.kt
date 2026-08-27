@@ -6,8 +6,9 @@ class VoiceTurnStateMachine {
 
     fun transition(next: VoiceStage): Boolean {
         val allowed = next == VoiceStage.IDLE || when (current) {
-            VoiceStage.IDLE -> next in setOf(VoiceStage.RECORDING, VoiceStage.SENDING, VoiceStage.THINKING)
-            VoiceStage.RECORDING -> next == VoiceStage.TRANSCRIBING
+            VoiceStage.IDLE -> next in setOf(VoiceStage.CONNECTING, VoiceStage.RECORDING, VoiceStage.TRANSCRIBING, VoiceStage.SENDING, VoiceStage.THINKING, VoiceStage.SPEAKING)
+            VoiceStage.CONNECTING -> next == VoiceStage.RECORDING
+            VoiceStage.RECORDING -> next in setOf(VoiceStage.TRANSCRIBING, VoiceStage.THINKING)
             VoiceStage.TRANSCRIBING -> next == VoiceStage.SENDING
             VoiceStage.SENDING -> next == VoiceStage.THINKING
             VoiceStage.THINKING -> next == VoiceStage.SPEAKING

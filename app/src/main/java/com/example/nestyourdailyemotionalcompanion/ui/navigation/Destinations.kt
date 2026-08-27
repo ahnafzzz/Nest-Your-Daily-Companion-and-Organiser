@@ -36,6 +36,12 @@ sealed interface Destination : NavKey {
     data object Conversations : Destination
 
     @Serializable
+    data object Insights : Destination
+
+    @Serializable
+    data object Profile : Destination
+
+    @Serializable
     data object Login : Destination
 
     @Serializable

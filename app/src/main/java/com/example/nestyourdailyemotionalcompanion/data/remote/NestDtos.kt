@@ -7,8 +7,18 @@ import com.squareup.moshi.JsonClass
 data class HealthResponse(
     @Json(name = "status") val status: String,
     @Json(name = "service") val service: String,
-    @Json(name = "companion") val companion: String = "unknown",
-    @Json(name = "organizer") val organizer: String = "unknown"
+    @Json(name = "backend") val backend: Boolean = true,
+    @Json(name = "core") val core: String = "unknown",
+    @Json(name = "voice") val voice: String = "unknown",
+    @Json(name = "emotion") val emotion: String = "unknown",
+    @Json(name = "stt") val stt: String = "unknown",
+    @Json(name = "tts") val tts: String = "unknown"
+)
+
+@JsonClass(generateAdapter = true)
+data class VoiceSessionResponse(
+    @Json(name = "conversation_id") val conversationId: String,
+    @Json(name = "status") val status: String
 )
 
 @JsonClass(generateAdapter = true)
@@ -83,3 +93,75 @@ data class TranscriptionResponse(@Json(name = "transcript") val transcript: Stri
 
 @JsonClass(generateAdapter = true)
 data class SynthesisRequest(@Json(name = "text") val text: String)
+
+@JsonClass(generateAdapter = true)
+data class VoiceTurnResponse(
+    @Json(name = "conversation_id") val conversationId: String,
+    @Json(name = "transcript") val transcript: String,
+    @Json(name = "message") val message: NestAssistantMessage,
+    @Json(name = "emotion_signal") val emotionSignal: NestEmotionSignal?,
+    @Json(name = "audio_base64") val audioBase64: String
+)
+
+@JsonClass(generateAdapter = true)
+data class InsightCountDto(
+    @Json(name = "label") val label: String,
+    @Json(name = "count") val count: Int,
+    @Json(name = "percentage") val percentage: Double
+)
+
+@JsonClass(generateAdapter = true)
+data class ConversationInsightsResponse(
+    @Json(name = "conversation_count") val conversationCount: Int,
+    @Json(name = "top_topics") val topTopics: List<InsightCountDto>,
+    @Json(name = "recurring_themes") val recurringThemes: List<InsightCountDto>,
+    @Json(name = "goals_mentioned") val goalsMentioned: List<InsightCountDto> = emptyList(),
+    @Json(name = "recurring_stressors") val recurringStressors: List<InsightCountDto> = emptyList(),
+    @Json(name = "positive_event_counts") val positiveEventCounts: List<InsightCountDto> = emptyList(),
+    @Json(name = "emotion_signals") val emotionSignals: List<InsightCountDto>,
+    @Json(name = "recent_goals") val recentGoals: List<String>,
+    @Json(name = "recent_stressors") val recentStressors: List<String>,
+    @Json(name = "positive_events") val positiveEvents: List<String>,
+    @Json(name = "conversations") val conversations: List<ConversationEmotionSummaryDto>,
+    @Json(name = "nest_noticed") val nestNoticed: String?
+)
+
+@JsonClass(generateAdapter = true)
+data class ConversationEmotionSummaryDto(
+    @Json(name = "conversation_id") val conversationId: String,
+    @Json(name = "title") val title: String,
+    @Json(name = "timestamp") val timestamp: String,
+    @Json(name = "primary_emotion") val primaryEmotion: String?,
+    @Json(name = "emotion_scores") val emotionScores: Map<String, Double>
+)
+
+@JsonClass(generateAdapter = true)
+data class FeedResponse(@Json(name = "suggestion") val suggestion: String?)
+
+@JsonClass(generateAdapter = true)
+data class SessionAnalysisRequest(
+    @Json(name = "conversation_type") val conversationType: String,
+    @Json(name = "title") val title: String?,
+    @Json(name = "profile_goals") val profileGoals: List<String>,
+    @Json(name = "existing_tasks") val existingTasks: List<String>,
+    @Json(name = "existing_events") val existingEvents: List<String>,
+    @Json(name = "existing_memories") val existingMemories: List<String>
+)
+
+@JsonClass(generateAdapter = true)
+data class SessionAnalysisTriggerResponse(
+    @Json(name = "conversation_id") val conversationId: String,
+    @Json(name = "status") val status: String
+)
+
+@JsonClass(generateAdapter = true)
+data class SessionCandidateDto(
+    @Json(name = "id") val id: String,
+    @Json(name = "conversation_id") val conversationId: String,
+    @Json(name = "candidate_type") val candidateType: String,
+    @Json(name = "content") val content: String,
+    @Json(name = "state") val state: String
+)
+
+@JsonClass(generateAdapter = true)
+data class SessionCandidateStateRequest(@Json(name = "state") val state: String)

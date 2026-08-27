@@ -6,6 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.example.nestyourdailyemotionalcompanion.data.local.NestDatabase
 import com.example.nestyourdailyemotionalcompanion.data.local.entity.Event
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.Conversation
+import com.example.nestyourdailyemotionalcompanion.data.local.entity.ConversationMessage
 import com.example.nestyourdailyemotionalcompanion.data.local.entity.Memory
 import com.example.nestyourdailyemotionalcompanion.data.local.entity.Task
 import kotlinx.coroutines.runBlocking
@@ -100,5 +102,22 @@ class OrganizerDaoTest {
         assertEquals("Task", dao.getAllTasks("user").first().single().title)
         assertEquals("Event", dao.getAllEvents("user").first().single().title)
         assertEquals("Memory", dao.getAllMemories("user").first().single().content)
+    }
+
+    @Test
+    fun deletingConversationRemovesOnlyItsMessages() = runBlocking {
+        val dao = database.wellnessDao()
+        val first = Conversation(id = "first", userId = "alice")
+        val second = Conversation(id = "second", userId = "alice")
+        dao.insertConversation(first)
+        dao.insertConversation(second)
+        dao.insertConversationMessage(ConversationMessage(userId = "alice", conversationId = "first", role = "USER", content = "One"))
+        dao.insertConversationMessage(ConversationMessage(userId = "alice", conversationId = "second", role = "USER", content = "Two"))
+
+        dao.deleteConversation(first)
+
+        assertEquals(null, dao.getConversationById("first"))
+        assertEquals(0, dao.getMessagesForConversation("first").first().size)
+        assertEquals(1, dao.getMessagesForConversation("second").first().size)
     }
 }

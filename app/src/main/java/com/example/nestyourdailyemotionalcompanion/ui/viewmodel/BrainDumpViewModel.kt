@@ -44,7 +44,7 @@ object BrainDumpErrorMapper {
         is InvalidModelOutputException, is MalformedBackendResponseException -> "Organizer returned invalid data, so nothing was saved."
         is BackendTimeoutException -> "The Organizer timed out while starting or processing. Your text is still here."
         is BackendUnavailableException, is IOException -> "Cannot reach FastAPI. Check the backend URL and server. Your text is still here."
-        else -> "Brain Dump could not be organized. Nothing was saved."
+        else -> "Notebook could not be organized. Nothing was saved."
     }
 }
 
@@ -133,7 +133,7 @@ class BrainDumpViewModel(
             try {
                 _uiState.value = BrainDumpState(isLoading = true)
                 val userId = authRepository.currentUserUid
-                    ?: error("Sign in before organizing a brain dump")
+                    ?: error("Sign in before organizing Notebook")
                 val response = nestRepository.organizeBrainDump(clean).getOrThrow()
                 check(response.sourceText == clean) { "Organizer returned different source text" }
                 val mapped = BrainDumpMapper.map(response, userId)

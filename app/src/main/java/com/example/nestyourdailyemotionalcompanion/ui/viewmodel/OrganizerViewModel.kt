@@ -20,7 +20,8 @@ data class OrganizerState(
     val tasks: List<Task> = emptyList(),
     val events: List<Event> = emptyList(),
     val memories: List<Memory> = emptyList(),
-    val today: TodayItems = TodayItems()
+    val today: TodayItems = TodayItems(),
+    val dailyPlan: DailyPlan = DailyPlan()
 )
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -40,11 +41,13 @@ class OrganizerViewModel(
     }
 
     val uiState = combine(tasks, events, memories) { taskList, eventList, memoryList ->
+        val todayItems = OrganizerDateLogic.derive(taskList, eventList, clock)
         OrganizerState(
             tasks = taskList,
             events = eventList,
             memories = memoryList,
-            today = OrganizerDateLogic.derive(taskList, eventList, clock)
+            today = todayItems,
+            dailyPlan = DailyPlanLogic.derive(taskList, todayItems, clock)
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), OrganizerState())
 

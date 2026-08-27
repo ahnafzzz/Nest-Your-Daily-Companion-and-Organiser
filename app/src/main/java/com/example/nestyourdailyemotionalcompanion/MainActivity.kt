@@ -186,8 +186,6 @@ class MainActivity : ComponentActivity() {
                                 onBrainDump = { backStack.add(Destination.BrainDump) },
                                 organizerViewModel = organizerViewModel,
                                 runtimeConfigViewModel = runtimeConfigViewModel,
-                                appearanceMode = appearanceMode,
-                                onAppearanceMode = appearanceViewModel::setMode,
                                 onToday = { backStack.add(Destination.Today) },
                                 onTasks = { backStack.add(Destination.Tasks) },
                                 onEvents = { backStack.add(Destination.Events) },

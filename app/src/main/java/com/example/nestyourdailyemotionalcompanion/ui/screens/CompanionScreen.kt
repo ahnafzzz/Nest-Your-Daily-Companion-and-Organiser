@@ -10,6 +10,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -74,7 +75,7 @@ fun CompanionScreen(
     }
 
     BackHandler {
-        if (!state.isFinalizing) viewModel.finalizeConversation(onBack)
+        onBack()
     }
     
     val orbitalColor by animateColorAsState(
@@ -100,9 +101,7 @@ fun CompanionScreen(
                 CenterAlignedTopAppBar(
                     title = { Text(if (isTextMode) "Nest" else "Nest Voice", fontWeight = FontWeight.SemiBold) },
                     navigationIcon = {
-                        IconButton(onClick = {
-                            viewModel.finalizeConversation(onBack)
-                        }, enabled = !state.isFinalizing) {
+                        IconButton(onClick = onBack) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                         }
                     },
@@ -124,7 +123,7 @@ fun CompanionScreen(
                 Spacer(modifier = Modifier.height(if (isTextMode) 8.dp else 32.dp))
 
                 // State Indicator
-                if (!isTextMode) Text(
+                Text(
                     text = when {
                         state.isFinalizing -> "Saving conversation..."
                         state.error != null -> "Error"
@@ -132,7 +131,8 @@ fun CompanionScreen(
                         !isTextMode && state.voiceStage in setOf(VoiceStage.TRANSCRIBING, VoiceStage.SENDING, VoiceStage.THINKING) -> "Thinking"
                         state.isSpeaking -> "Nest is speaking"
                         state.isListening -> "Listening"
-                        else -> "Ready to listen"
+                        isTextMode && state.isThinking -> "Thinking..."
+                        else -> if (isTextMode) "Chat" else "Ready to listen"
                     },
                     style = MaterialTheme.typography.labelLarge,
                     color = if (state.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onBackground,
@@ -156,7 +156,8 @@ fun CompanionScreen(
                         state = state,
                         onSend = viewModel::sendTextMessage,
                         onRetry = viewModel::retryLastTextMessage,
-                        modifier = Modifier.weight(1f).fillMaxWidth()
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        listState = transcriptListState
                     )
                 } else if (!permissionState.status.isGranted) {
                     Spacer(Modifier.weight(1f))
@@ -199,13 +200,19 @@ fun CompanionScreen(
                         )
                     }
 
-                    // Waveform Visualizer (Only visible when listening or speaking)
-                    if (state.isListening || state.isSpeaking) {
-                        WaveformVisualizer(
-                            amplitude = state.rmsAmplitude,
-                            color = orbitalColor
-                        )
-                        Spacer(modifier = Modifier.height(32.dp))
+                    // Waveform Visualizer (Reserved space to prevent jumping)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(92.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (state.isListening || state.isSpeaking) {
+                            WaveformVisualizer(
+                                amplitude = state.rmsAmplitude,
+                                color = orbitalColor
+                            )
+                        }
                     }
 
                     Text("TRANSCRIPT", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.fillMaxWidth())
@@ -308,12 +315,14 @@ private fun TextCompanionContent(
     state: CompanionState,
     onSend: (String) -> Unit,
     onRetry: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    listState: LazyListState = rememberLazyListState()
 ) {
     var input by rememberSaveable { mutableStateOf("") }
 
     Column(modifier = modifier) {
         LazyColumn(
+            state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
             contentPadding = PaddingValues(vertical = 8.dp)
@@ -431,7 +440,7 @@ fun FullScreenGlow(
 fun OrbitalVisualizer(
     isListening: Boolean,
     isThinking: Boolean,
-    @Suppress("UNUSED_PARAMETER") isSpeaking: Boolean,
+    isSpeaking: Boolean,
     amplitude: Float,
     color: Color
 ) {
@@ -446,7 +455,7 @@ fun OrbitalVisualizer(
         label = "Rotation"
     )
 
-    val scaleBase = if (isListening) (1f + (amplitude.coerceIn(0f, 15f) / 15f)) else 1f
+    val scaleBase = if (isListening || isSpeaking) (1f + (amplitude.coerceIn(0f, 15f) / 15f)) else 1f
 
     Box(contentAlignment = Alignment.Center) {
         // The Orb

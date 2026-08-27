@@ -19,6 +19,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
@@ -134,7 +135,7 @@ class CompanionViewModel(
     private val _uiState = MutableStateFlow(CompanionState())
     val uiState: StateFlow<CompanionState> = _uiState.asStateFlow()
     private val audioManager = AudioManager(
-        onRmsChanged = { _uiState.value = _uiState.value.copy(rmsAmplitude = it) }
+        onRmsChanged = { rms -> _uiState.update { it.copy(rmsAmplitude = rms) } }
     )
 
     init {
@@ -145,7 +146,7 @@ class CompanionViewModel(
                 nestRepository.startVoiceSession(conversationId).fold(
                     onSuccess = {
                         setVoiceStage(VoiceStage.IDLE, null)
-                        _uiState.value = _uiState.value.copy(voiceConnected = true)
+                        _uiState.update { it.copy(voiceConnected = true) }
                     },
                     onFailure = { error ->
                         Log.w("NestVoice", "voice_session_start_failed code=${voiceFailureCode(error)}")
@@ -153,9 +154,19 @@ class CompanionViewModel(
                             VoiceStage.IDLE,
                             "Nest Voice is unavailable right now. Your recording was kept."
                         )
-                        _uiState.value = _uiState.value.copy(voiceConnected = false)
+                        _uiState.update { it.copy(voiceConnected = false) }
                     }
                 )
+            }
+        } else if (conversationType == ConversationType.TEXT) {
+            viewModelScope.launch {
+                val name = resolvedNestName(
+                    preferencesRepository?.preferredName?.first(),
+                    authRepository.currentDisplayName
+                )
+                val greeting = if (name == null) "Hi, how are you today?" else "Hi $name, how are you today?"
+                appendVisibleMessage(ConversationRole.ASSISTANT, greeting)
+                persistMessage(ConversationRole.ASSISTANT, greeting)
             }
         }
     }
@@ -198,7 +209,7 @@ class CompanionViewModel(
                 preferencesRepository?.preferredName?.first(),
                 authRepository.currentDisplayName
             )?.take(40)
-            val greeting = if (name == null) "Hello, how are you doing?" else "Hello $name, how are you doing?"
+            val greeting = if (name == null) "Hi, how are you today?" else "Hi $name, how are you today?"
             nestRepository.synthesizeVoice(greeting).fold(
                 onSuccess = { audio ->
                     try {
@@ -207,12 +218,12 @@ class CompanionViewModel(
                         audioManager.appendAssistantWav(audio)
                         persistMessage(ConversationRole.ASSISTANT, greeting)
                         appendVisibleMessage(ConversationRole.ASSISTANT, greeting)
-                        _uiState.value = _uiState.value.copy(
+                        _uiState.update { it.copy(
                             lastAiText = greeting,
                             voiceConversationStarted = true,
                             canReplaySpeech = true,
                             error = null
-                        )
+                        ) }
                         Log.i("NestVoice", "stage=AUDIO_RECEIVED audio_bytes=${audio.size} kind=greeting")
                         setVoiceStage(VoiceStage.SPEAKING, null)
                         playReplyAudio(autoListen = true)
@@ -231,9 +242,9 @@ class CompanionViewModel(
     }
 
     fun microphonePermissionDenied() {
-        if (_uiState.value.voiceStage == VoiceStage.IDLE) _uiState.value = _uiState.value.copy(
+        if (_uiState.value.voiceStage == VoiceStage.IDLE) _uiState.update { it.copy(
             error = "Nest needs microphone access for voice conversations."
-        )
+        ) }
     }
 
     fun stopListening() {
@@ -280,11 +291,12 @@ class CompanionViewModel(
         val clean = text.trim(); val attempt = textRetry.begin(clean)
         viewModelScope.launch {
             try {
-                _uiState.value = _uiState.value.copy(isThinking = true, error = null, canRetry = false)
-                persistMessage(ConversationRole.USER, clean); appendVisibleMessage(ConversationRole.USER, clean)
+                _uiState.update { it.copy(isThinking = true, error = null, canRetry = false) }
+                appendVisibleMessage(ConversationRole.USER, clean)
+                persistMessage(ConversationRole.USER, clean)
                 performTextRequest(attempt.payload)
             } catch (error: Exception) { showTextFailure(error) }
-            finally { sendInProgress.set(false); _uiState.value = _uiState.value.copy(isThinking = false) }
+            finally { sendInProgress.set(false); _uiState.update { it.copy(isThinking = false) } }
         }
     }
 
@@ -292,21 +304,22 @@ class CompanionViewModel(
         val attempt = textRetry.retry() ?: return
         if (!sendInProgress.compareAndSet(false, true)) return
         viewModelScope.launch {
-            try { _uiState.value = _uiState.value.copy(isThinking = true, error = null, canRetry = false); performTextRequest(attempt.payload) }
+            try { _uiState.update { it.copy(isThinking = true, error = null, canRetry = false) }; performTextRequest(attempt.payload) }
             catch (error: Exception) { showTextFailure(error) }
-            finally { sendInProgress.set(false); _uiState.value = _uiState.value.copy(isThinking = false) }
+            finally { sendInProgress.set(false); _uiState.update { it.copy(isThinking = false) } }
         }
     }
 
     private suspend fun performTextRequest(pending: PendingTextSend) {
         val reply = nestRepository.sendMessage(conversationId, pending.text, pending.requestId).getOrThrow().message.content.trim()
-        persistMessage(ConversationRole.ASSISTANT, reply); appendVisibleMessage(ConversationRole.ASSISTANT, reply)
-        textRetry.complete(); _uiState.value = _uiState.value.copy(lastAiText = reply, canRetry = false)
+        appendVisibleMessage(ConversationRole.ASSISTANT, reply)
+        persistMessage(ConversationRole.ASSISTANT, reply)
+        textRetry.complete(); _uiState.update { it.copy(lastAiText = reply, canRetry = false) }
     }
 
     private fun showTextFailure(error: Exception) {
         Log.w("NestText", "send_failed code=${textFailureCode(error)}")
-        _uiState.value = _uiState.value.copy(canRetry = true, error = networkError(error, true))
+        _uiState.update { it.copy(canRetry = true, error = networkError(error, true)) }
     }
 
     private fun networkError(error: Exception, transcriptSaved: Boolean, tts: Boolean = false): String {
@@ -320,7 +333,7 @@ class CompanionViewModel(
         if (!finalizationStarted.compareAndSet(false, true)) return
         viewModelScope.launch {
             try {
-                _uiState.value = _uiState.value.copy(isFinalizing = true)
+                _uiState.update { it.copy(isFinalizing = true) }
                 withTimeout(CONVERSATION_FINALIZE_TIMEOUT_MS) {
                     voiceTurnJob?.cancel(); speechPlayer.stop()
                     if (_uiState.value.voiceStage == VoiceStage.RECORDING) audioManager.stopRecording()
@@ -342,7 +355,7 @@ class CompanionViewModel(
             finally {
                 queuePostSessionAnalysis()
                 audioManager.finishRecording(); speechPlayer.stop(); replyFile.delete(); turnFile.delete()
-                _uiState.value = _uiState.value.copy(isFinalizing = false); onComplete()
+                _uiState.update { it.copy(isFinalizing = false) }; onComplete()
             }
         }
     }
@@ -385,21 +398,43 @@ class CompanionViewModel(
     }
 
     private fun appendVisibleMessage(role: String, content: String) {
-        _uiState.value = _uiState.value.copy(textMessages = _uiState.value.textMessages + ConversationMessage(
-            userId = authRepository.currentUserUid.orEmpty(), conversationId = conversationId, role = role, content = content
-        ))
+        _uiState.update { current ->
+            current.copy(textMessages = current.textMessages + ConversationMessage(
+                userId = authRepository.currentUserUid.orEmpty(), conversationId = conversationId, role = role, content = content
+            ))
+        }
     }
 
     private fun setVoiceStage(stage: VoiceStage, error: String? = _uiState.value.error, canRetry: Boolean = _uiState.value.canRetry) {
         if (!voiceMachine.transition(stage)) return
-        _uiState.value = _uiState.value.copy(
-            voiceStage = stage, isListening = stage == VoiceStage.RECORDING,
-            isThinking = stage in setOf(VoiceStage.CONNECTING, VoiceStage.TRANSCRIBING, VoiceStage.SENDING, VoiceStage.THINKING),
-            isSpeaking = stage == VoiceStage.SPEAKING, error = error, canRetry = canRetry
-        )
+        _uiState.update { current ->
+            current.copy(
+                voiceStage = stage, isListening = stage == VoiceStage.RECORDING,
+                isThinking = stage in setOf(VoiceStage.CONNECTING, VoiceStage.TRANSCRIBING, VoiceStage.SENDING, VoiceStage.THINKING),
+                isSpeaking = stage == VoiceStage.SPEAKING, error = error, canRetry = canRetry
+            )
+        }
     }
 
     override fun onCleared() {
+        if (finalizationStarted.compareAndSet(false, true)) {
+            // Finalize in the process-level scope so it survives ViewModel destruction
+            postSessionScope.launch {
+                try {
+                    val endedAt = System.currentTimeMillis()
+                    val transcript = synchronized(sessionMessages) { sessionMessages.joinToString("\n") }
+                    val title = firstUserUtterance?.replace(Regex("\\s+"), " ")?.trim()?.take(48)?.ifBlank { null }
+                    if (conversationCreation.await()) repository.getConversationById(conversationId)?.let { existing ->
+                        repository.updateConversation(existing.copy(
+                            title = title ?: existing.title, endedAt = endedAt, duration = endedAt - startedAt,
+                            audioUri = recordingFile.takeIf { it.exists() && it.length() > 44 }?.absolutePath,
+                            summary = transcript.lineSequence().firstOrNull()?.take(140)
+                        ))
+                    }
+                } catch (_: Exception) {}
+                finally { queuePostSessionAnalysis() }
+            }
+        }
         voiceTurnJob?.cancel(); speechPlayer.stop()
         audioManager.release(); turnFile.delete(); replyFile.delete(); super.onCleared()
     }
@@ -445,13 +480,13 @@ class CompanionViewModel(
                 replyFile.writeBytes(result.audioWav)
                 runCatching { audioManager.appendAssistantWav(result.audioWav) }
                     .onFailure { Log.w("NestVoice", "stage=SESSION_AUDIO_APPEND_FAILED code=${it::class.java.simpleName}") }
-                _uiState.value = _uiState.value.copy(
+                _uiState.update { it.copy(
                     lastUserText = result.transcript,
                     lastAiText = result.assistantText,
                     canRetry = false,
                     canReplaySpeech = true,
                     error = null
-                )
+                ) }
                 voiceRequestId = null
                 recognizedVoiceTranscript = null
                 turnFile.delete()
@@ -466,7 +501,7 @@ class CompanionViewModel(
                         appendVisibleMessage(ConversationRole.USER, transcript)
                         voiceUserPersisted = true
                     }
-                    _uiState.value = _uiState.value.copy(lastUserText = transcript)
+                    _uiState.update { it.copy(lastUserText = transcript) }
                 }
                 remote?.assistantText?.let { assistant ->
                     if (!voiceAssistantPersisted) {
@@ -474,7 +509,7 @@ class CompanionViewModel(
                         appendVisibleMessage(ConversationRole.ASSISTANT, assistant)
                         voiceAssistantPersisted = true
                     }
-                    _uiState.value = _uiState.value.copy(lastAiText = assistant)
+                    _uiState.update { it.copy(lastAiText = assistant) }
                 }
                 Log.w(
                     "NestVoice",

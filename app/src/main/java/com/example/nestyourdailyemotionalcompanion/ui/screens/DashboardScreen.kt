@@ -33,8 +33,6 @@ fun DashboardScreen(
     onBrainDump: () -> Unit,
     organizerViewModel: OrganizerViewModel,
     runtimeConfigViewModel: RuntimeConfigViewModel,
-    appearanceMode: AppearanceMode,
-    onAppearanceMode: (AppearanceMode) -> Unit,
     onToday: () -> Unit,
     onTasks: () -> Unit,
     onEvents: () -> Unit,
@@ -47,8 +45,6 @@ fun DashboardScreen(
 ) {
     val records by viewModel.emotionRecords.collectAsStateWithLifecycle()
     val organizer by organizerViewModel.uiState.collectAsStateWithLifecycle()
-    val backendUrl by runtimeConfigViewModel.backendUrl.collectAsStateWithLifecycle()
-    val health by runtimeConfigViewModel.health.collectAsStateWithLifecycle()
     val stats = remember(records) { WellnessStatisticsCalculator.calculate(records) }
     val backendSuggestion by viewModel.feedSuggestion.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
@@ -60,7 +56,6 @@ fun DashboardScreen(
             viewModel.refreshNestContext(45_000)
         }
     }
-    var settingsOpen by remember { mutableStateOf(false) }
     val topTask = organizer.dailyPlan.priorityTasks.firstOrNull()
     val nextEvent = organizer.dailyPlan.upcomingEvents.firstOrNull()
     val feedContext = remember(organizer, conversationInsights, stats.summary) {
@@ -163,13 +158,6 @@ fun DashboardScreen(
             Spacer(Modifier.height(24.dp))
         }
     }
-
-    if (settingsOpen) NestSettingsSheet(
-        appearanceMode, onAppearanceMode, backendUrl,
-        "Backend ${health.backend.label()} · Companion ${health.companion.label()}",
-        runtimeConfigViewModel::refreshHealth, runtimeConfigViewModel::saveUrl,
-        viewModel, onLogout = viewModel::logout, onDismiss = { settingsOpen = false }
-    )
 }
 
 @Composable private fun TodayCount(singular: String, value: Int) {
